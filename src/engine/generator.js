@@ -11,7 +11,7 @@ const CONTINUITY_BREAK_DAYS = 28;
 const RECENT_VARIATION_DAYS = 7;
 const EXERCISE_ROTATION_EXPOSURES = 4;
 export const SESSION_TIME_TOLERANCE_MINUTES = 7;
-export const ENGINE_VERSION = 56;
+export const ENGINE_VERSION = 57;
 
 const muscleBaseImportance = {
   chest: 100,
@@ -183,6 +183,9 @@ const primaryGroupIds = (selected) => [...new Set(selected.filter(isPrimaryMovem
   .map((exercise) => movementGroups.find((group) => group.primaryPatterns.includes(exercise.pattern))?.id).filter(Boolean))];
 
 function canCombineExercise(exercise, chosen, targetMinutes) {
+  if (Number(targetMinutes) <= 30 && isPrimaryMovement(exercise)
+    && getMovementFamily(exercise) === 'pull'
+    && chosen.some((item) => isPrimaryMovement(item) && getMovementFamily(item) === getMovementFamily(exercise))) return false;
   if (!isLowerPrimary(exercise)) return true;
   // Short sessions retain one lower primary, but isolations and calves never
   // consume that slot. Longer sessions can contain complementary lower work.
@@ -1827,6 +1830,24 @@ export function generateWorkout(profile, history = [], options = {}) {
     const auxiliary = targetMinutes >= 40 ? auxiliaryTarget(profile, muscleStatus) : null;
     if (auxiliary) targets.push(auxiliary);
   }
+  // Within a family, use another movement plane before returning to the one
+  // trained in the previous session, while retaining the family's urgency.
+  const lastSession = [...history].filter((workout) => validCompletedWorkout(workout, now))
+    .sort((a, b) => b.completedAt - a.completedAt)[0];
+  const lastPatterns = new Set((lastSession?.exercises || [])
+    .filter((item) => item.sets?.some((set) => set.done && setStimulusQuality(set) >= .7))
+    .map((item) => resolveRecordedExercise(item)?.pattern));
+  const lastIds = new Set((lastSession?.exercises || [])
+    .filter((item) => item.sets?.some((set) => set.done && setStimulusQuality(set) >= .7))
+    .map((item) => item.exerciseId));
+  if (lastSession && now - lastSession.completedAt <= 2 * DAY) {
+    requiredFamilies = requiredFamilies.map((family, index, queue) => {
+      const siblings = queue.filter((other) => other.family === family.family);
+      const ordered = [...siblings].sort((a, b) => Number(a.primaryPatterns.some((pattern) => lastPatterns.has(pattern)))
+        - Number(b.primaryPatterns.some((pattern) => lastPatterns.has(pattern))));
+      return ordered[siblings.indexOf(family)] || queue[index];
+    });
+  }
   prescriptionContext.targetMuscles = targets;
   const accessoryTargets = [...new Set([...targets, 'biceps', 'triceps', ...(!options.targets ? ['core', 'calves'] : [])])]
     .filter((muscle) => !muscleStatus[muscle]?.excluded);
@@ -1912,9 +1933,12 @@ export function generateWorkout(profile, history = [], options = {}) {
         && now - Number(continuity[alternative.pattern]?.lastPerformedAt || 0) > RECENT_VARIATION_DAYS * DAY);
     }) : varied;
     const pool = complementary.length ? complementary : varied.length ? varied : eligible;
-    return pool.map((exercise) => ({ exercise, score: scoreExercise(exercise, scoringTargets, profile, doseLoad, muscleStatus, continuity, chosen, random) }))
+    const ranked = pool.map((exercise) => ({ exercise, score: scoreExercise(exercise, scoringTargets, profile, doseLoad, muscleStatus, continuity, chosen, random) }))
     .filter((item) => item.score > -100)
     .sort((a, b) => b.score - a.score);
+    const freshPool = lastSession && now - lastSession.completedAt <= 2 * DAY
+      ? ranked.filter(({ exercise }) => !lastIds.has(exercise.id)) : ranked;
+    return freshPool.length ? freshPool : ranked;
   };
 
   const wasUsedRecently = (exercise) => Object.values(continuity).some((patternState) => (
@@ -1950,7 +1974,10 @@ export function generateWorkout(profile, history = [], options = {}) {
     // An exact accessory is not repeated in the same seven-day window merely
     // because its pattern has no near-identical substitute. Rotate to another
     // useful accessory; repeat only when no compatible fresh option exists.
-    return fresh.length ? fresh : ranked;
+    const pool = fresh.length ? fresh : ranked;
+    const independent = pool.filter(({ exercise }) => !chosen.some((item) => isPrimaryMovement(item)
+      && Number(getExerciseMuscleContributions(item)[exercise.primary] || 0) >= .25));
+    return independent.length ? independent : pool;
   };
 
   requiredFamilies.forEach((family) => {

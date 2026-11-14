@@ -2,7 +2,7 @@
   "source": "wger",
   "sourceUrl": "https://wger.de",
   "syncedAt": "2026-09-04T18:15:53.577Z",
-  "curatedAt": "2026-11-04T15:55:54.253Z",
+  "curatedAt": "2026-11-14T18:04:53.313Z",
   "schemaVersion": 2,
   "curation": "explicit-wger-id-registry",
   "sourceCount": 822,
@@ -1042,7 +1042,7 @@
       "name": "Chin Up",
       "translations": {
         "en": "Chin Up",
-        "it": "Trazioni alla sbarra"
+        "it": "Trazioni a presa supina"
       },
       "primary": "back",
       "secondary": [
@@ -3087,7 +3087,7 @@
       "name": "Pull-ups",
       "translations": {
         "en": "Pull-ups",
-        "it": "Pull ups"
+        "it": "Trazioni a presa prona"
       },
       "primary": "back",
       "secondary": [

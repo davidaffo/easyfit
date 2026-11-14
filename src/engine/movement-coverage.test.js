@@ -32,6 +32,37 @@ const complete = (workout, completedAt) => ({ ...workout, completedAt,
 const patterns = (workout) => workout.exercises.map((item) => getWorkoutExercise(item).pattern);
 
 describe('direct movement coverage', () => {
+  it('keeps short sessions to one primary pull even when both planes are available', () => {
+    const profile = only([475, 508, 1652, 537, 272, 348]);
+    for (const variation of [1, 2, 3, 4]) {
+      const workout = generateWorkout(profile, [], { now, duration: 30, variation });
+      const pulls = workout.exercises.map(getWorkoutExercise).filter((exercise) => isPrimaryMovement(exercise)
+        && ['vertical-pull', 'horizontal-pull'].includes(exercise.pattern));
+      expect(pulls.length).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it('prefers a row to another pull-up grip after a recent pull-up', () => {
+    const profile = only([475, 152, 508, 1652, 537, 348]);
+    const workout = generateWorkout(profile, [recorded('wger-475', now - day)], { now, duration: 30, targets: ['back'] });
+    expect(patterns(workout)).toContain('horizontal-pull');
+    expect(patterns(workout)).not.toContain('vertical-pull');
+  });
+
+  it('does not repeat the close-grip press-up on the following day when another press is available', () => {
+    const profile = only([1086, 537]);
+    const workout = generateWorkout(profile, [recorded('wger-1086', now - day)], { now, duration: 30, targets: ['chest', 'triceps'] });
+    expect(workout.exercises.map((item) => item.exerciseId)).toEqual(['wger-537']);
+  });
+
+  it('prefers an unrelated accessory to arm work already covered by a compound', () => {
+    const profile = only([475, 272, 348, 82]);
+    const workout = generateWorkout(profile, [], { now, duration: 30, targets: ['back', 'shoulders'] });
+    expect(workout.exercises.map((item) => item.exerciseId)).toContain('wger-475');
+    const ids = workout.exercises.map((item) => item.exerciseId);
+    expect(ids.indexOf('wger-348')).toBeGreaterThanOrEqual(0);
+    if (ids.includes('wger-272')) expect(ids.indexOf('wger-348')).toBeLessThan(ids.indexOf('wger-272'));
+  });
   it('does not treat indirect muscle stimulus as another movement exposure', () => {
     const history = [recorded('wger-73'), recorded('wger-1652')];
     const saved = JSON.stringify(history);

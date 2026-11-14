@@ -105,8 +105,8 @@ export const curatedExercises = {
   512: item('hr', ['machines'], 13),
 
   // Tirata verticale
-  475: item('vr', ['pullup'], 16, { loadType: 'bodyweight', executionVariant: 'overhand-grip' }),
-  152: item('vr', ['pullup'], 15, { loadType: 'bodyweight', executionVariant: 'underhand-grip' }),
+  475: item('vr', ['pullup'], 16, { loadType: 'bodyweight', executionVariant: 'overhand-grip', translations: { en: 'Pull-ups', it: 'Trazioni a presa prona' } }),
+  152: item('vr', ['pullup'], 15, { loadType: 'bodyweight', executionVariant: 'underhand-grip', translations: { en: 'Chin Up', it: 'Trazioni a presa supina' } }),
   1696: item('vr', ['pullup'], 14, { loadType: 'bodyweight', executionVariant: 'neutral-grip', translations: { en: 'Neutral-Grip Pull-ups', it: 'Trazioni a presa neutra' } }),
   1127: item('vr', ['cables'], 13, { executionVariant: 'underhand-grip' }),
   1136: item('vr', ['cables'], 15, { executionVariant: 'neutral-grip' }),
