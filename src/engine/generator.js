@@ -11,7 +11,7 @@ const CONTINUITY_BREAK_DAYS = 28;
 const RECENT_VARIATION_DAYS = 7;
 const EXERCISE_ROTATION_EXPOSURES = 4;
 export const SESSION_TIME_TOLERANCE_MINUTES = 7;
-export const ENGINE_VERSION = 57;
+export const ENGINE_VERSION = 58;
 
 const muscleBaseImportance = {
   chest: 100,
@@ -31,6 +31,24 @@ export function getMuscleSelectionPriority(muscle, status = {}) {
   const adaptiveNeed = clamp(Number(status.priority) || 0, 0, 100);
   const structuralImportance = muscleBaseImportance[muscle] || 50;
   return Math.round(adaptiveNeed * 0.82 + structuralImportance * 0.18);
+}
+
+function demandWeights(goal) {
+  return goal === 'strength' ? { volume: .45, frequency: .3, recency: .25 }
+    : goal === 'muscle' ? { volume: .6, frequency: .15, recency: .25 }
+      : { volume: .5, frequency: .25, recency: .25 };
+}
+
+export function projectedMuscleStatus(status, load, plannedExposureMuscles, goal) {
+  const weights = demandWeights(goal);
+  return Object.fromEntries(Object.entries(status).map(([muscle, current]) => {
+    const volumeNeed = clamp((current.targetStimulus - (load.volume[muscle] || 0)) / current.targetStimulus, 0, 1);
+    const frequencyNeed = clamp((current.targetExposures - (load.frequency[muscle] || 0)) / current.targetExposures, 0, 1);
+    const recencyNeed = plannedExposureMuscles.has(muscle) ? 0 : current.recencyNeed;
+    const priority = current.excluded ? 0 : Math.round(100 * (volumeNeed * weights.volume
+      + frequencyNeed * weights.frequency + recencyNeed * weights.recency));
+    return [muscle, { ...current, volumeNeed, frequencyNeed, recencyNeed, priority }];
+  }));
 }
 
 export const trainingRules = {
@@ -1049,11 +1067,7 @@ export function getMuscleTrainingStatus(profile, history = [], now = Date.now())
     const volumeNeed = clamp((operationalTarget - doseStimulus) / operationalTarget, 0, 1);
     const frequencyNeed = clamp((baseTarget.frequency - doseExposures) / baseTarget.frequency, 0, 1);
     const recencyNeed = hoursSinceStimulus == null ? 1 : clamp((hoursSinceStimulus - 48) / (7 * 24 - 48), 0, 1);
-    const weights = profile.goal === 'strength'
-      ? { volume: .45, frequency: .3, recency: .25 }
-      : profile.goal === 'muscle'
-        ? { volume: .6, frequency: .15, recency: .25 }
-        : { volume: .5, frequency: .25, recency: .25 };
+    const weights = demandWeights(profile.goal);
     const demand = volumeNeed * weights.volume + frequencyNeed * weights.frequency + recencyNeed * weights.recency;
     const excluded = (muscle === 'core' && profile.exerciseFilters?.excludeDirectCore)
       || (muscle === 'calves' && profile.exerciseFilters?.excludeCalves);
@@ -1854,6 +1868,7 @@ export function generateWorkout(profile, history = [], options = {}) {
   const chosen = [];
   const prescriptions = new Map();
   const plannedExposureMuscles = new Set();
+  const plannedStimulus = {};
   const random = seededRandom(now + (options.variation || 0));
   const compositionLimits = getWorkoutCompositionLimits(targetMinutes);
   const { maxExercises, maxCompounds, desiredPrimaryMovements } = compositionLimits;
@@ -1883,7 +1898,8 @@ export function generateWorkout(profile, history = [], options = {}) {
     prescriptions.set(exercise.id, item);
     Object.entries(getExerciseMuscleContributions(exercise)).forEach(([muscle, contribution]) => {
       doseLoad.volume[muscle] = (doseLoad.volume[muscle] || 0) + item.sets.length * contribution;
-      if (!plannedExposureMuscles.has(muscle) && item.sets.length * contribution >= .75) {
+      plannedStimulus[muscle] = (plannedStimulus[muscle] || 0) + item.sets.length * contribution;
+      if (!plannedExposureMuscles.has(muscle) && plannedStimulus[muscle] >= .75) {
         doseLoad.frequency[muscle] = (doseLoad.frequency[muscle] || 0) + 1;
         plannedExposureMuscles.add(muscle);
       }
@@ -1933,7 +1949,8 @@ export function generateWorkout(profile, history = [], options = {}) {
         && now - Number(continuity[alternative.pattern]?.lastPerformedAt || 0) > RECENT_VARIATION_DAYS * DAY);
     }) : varied;
     const pool = complementary.length ? complementary : varied.length ? varied : eligible;
-    const ranked = pool.map((exercise) => ({ exercise, score: scoreExercise(exercise, scoringTargets, profile, doseLoad, muscleStatus, continuity, chosen, random) }))
+    const projectedStatus = projectedMuscleStatus(muscleStatus, doseLoad, plannedExposureMuscles, profile.goal);
+    const ranked = pool.map((exercise) => ({ exercise, score: scoreExercise(exercise, scoringTargets, profile, doseLoad, projectedStatus, continuity, chosen, random) }))
     .filter((item) => item.score > -100)
     .sort((a, b) => b.score - a.score);
     const freshPool = lastSession && now - lastSession.completedAt <= 2 * DAY
@@ -1980,10 +1997,13 @@ export function generateWorkout(profile, history = [], options = {}) {
     return independent.length ? independent : pool;
   };
 
-  requiredFamilies.forEach((family) => {
-    if (plannedFamilies.length >= Math.min(maxCompounds, desiredPrimaryMovements)) return;
-    if (chosen.filter(isPrimaryMovement).length >= Math.min(maxCompounds, desiredPrimaryMovements)) return;
-    if (chosen.some((exercise) => family.primaryPatterns.includes(exercise.pattern))) return;
+  const pendingFamilies = [...requiredFamilies];
+  while (pendingFamilies.length && plannedFamilies.length < Math.min(maxCompounds, desiredPrimaryMovements)
+    && chosen.filter(isPrimaryMovement).length < Math.min(maxCompounds, desiredPrimaryMovements)) {
+    const projectedStatus = projectedMuscleStatus(muscleStatus, doseLoad, plannedExposureMuscles, profile.goal);
+    pendingFamilies.sort((a, b) => compareMovementGroupNeed(a, b, profile, doseLoad, patternLoad, projectedStatus, now));
+    const family = pendingFamilies.shift();
+    if (chosen.some((exercise) => family.primaryPatterns.includes(exercise.pattern))) continue;
     const candidates = rankCandidates(family.patterns).map(({ exercise }) => exercise);
     const compatibleCompounds = candidates.filter(isPrimaryMovement);
     const familyCandidates = compatibleCompounds.length ? compatibleCompounds
@@ -1996,10 +2016,10 @@ export function generateWorkout(profile, history = [], options = {}) {
         && isAutomaticExerciseAllowed(exercise, profile, history, now)
         && isEssentialExercise(exercise, profile));
       if (!hasCompatibleExercise) unavailableMovementFamilies.push(family.id);
-      return;
+      continue;
     }
     if (familyCandidates.some((exercise) => addExercise(exercise))) plannedFamilies.push(family);
-  });
+  }
 
   // Composition is a hard ordering rule, not merely a scoring preference.
   // In particular, a short session must reserve its scarce slots for useful

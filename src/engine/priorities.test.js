@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { generateWorkout, getAdaptiveTrainingOverview, isLowerBodyExercise, SESSION_TIME_TOLERANCE_MINUTES } from './generator.js';
+import { generateWorkout, getAdaptiveTrainingOverview, isLowerBodyExercise, projectedMuscleStatus, SESSION_TIME_TOLERANCE_MINUTES } from './generator.js';
 
 const now = Date.UTC(2026, 9, 10);
 const day = 864e5;
@@ -18,6 +18,20 @@ const history = [
 ];
 
 describe('anatomical training urgency', () => {
+  it('projects priority from planned stimulus without changing the recorded status', () => {
+    const status = {
+      chest: { priority: 76, targetStimulus: 7, targetExposures: 2, recencyNeed: 1 },
+      shoulders: { priority: 52, targetStimulus: 7, targetExposures: 2, recencyNeed: .4 },
+    };
+    const original = structuredClone(status);
+    const projected = projectedMuscleStatus(status, { volume: { chest: 3.8, shoulders: 3.8 }, frequency: { chest: 2.24, shoulders: 2.27 } }, new Set(['chest', 'shoulders']), 'muscle');
+    expect(projected.chest.priority).toBe(27);
+    expect(projected.shoulders.priority).toBe(27);
+    expect(projected.chest.recencyNeed).toBe(0);
+    expect(status).toEqual(original);
+    const minor = projectedMuscleStatus(status, { volume: { chest: 2 }, frequency: { chest: 1 } }, new Set(), 'muscle');
+    expect(minor.chest.recencyNeed).toBe(1);
+  });
   it('does not average urgent hamstrings away when glutes have already received enough work', () => {
     const overview = getAdaptiveTrainingOverview(profile, history, 30, now);
     expect(overview.muscleStatus.hamstrings.priority).toBe(100);
