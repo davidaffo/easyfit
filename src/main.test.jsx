@@ -5,7 +5,7 @@ import { DATABASE_NAME, STATE_STORE } from './data/storage.js';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { App, applyExercisePrescriptionLimits } from './main.jsx';
+import { App, applyExercisePrescriptionLimits, applyRepLimit } from './main.jsx';
 import { ENGINE_VERSION, generateWorkout, getWorkoutCompletionInsights, startWorkout } from './engine/generator.js';
 import { exercises } from './data/exercises.js';
 import { serializeBackup } from './data/backup.js';
@@ -30,6 +30,17 @@ const profile = {
   exerciseFilters: { essentialCatalog: true, preferLoadedVariants: true, excludeDirectCore: false, excludeCalves: false },
   preferences: {},
 };
+
+test('rep limit rounds the proposed load to the nearest available weight and preserves completed sets', () => {
+  const completed = { done: true, targetReps: 12, targetWeight: 10, reps: 12, weight: 10 };
+  const pending = { done: false, targetReps: 12, targetWeight: 10, reps: 12, weight: 10 };
+  const item = { sets: [completed, pending] };
+  const limits = { minReps: 8, maxReps: 8 };
+  const result = applyRepLimit(item, 8, limits, [10, 14, 18]);
+  expect(result.sets[0]).toEqual(completed);
+  expect(result.sets[1]).toMatchObject({ targetReps: 8, reps: 8, targetWeight: 14, weight: 14 });
+  expect(applyRepLimit(item, 8, limits, []).sets[1].targetWeight).toBe(10);
+});
 
 async function stored(key) {
   const db = await new Promise((resolve, reject) => {
@@ -275,11 +286,12 @@ describe('critical workout lifecycle', () => {
     saveState({ workout });
     const { container } = await renderApp();
     await user.click(screen.getByRole('button', { name: 'Riprendi allenamento' }));
-    const weight = screen.getByRole('textbox', { name: 'Peso set 1' });
+    const weight = screen.getByRole('combobox', { name: 'Peso set 1' });
     const reps = screen.getByRole('textbox', { name: 'Ripetizioni set 1' });
-    await user.click(weight);
-    await user.type(weight, '35');
-    await user.tab();
+    const addWeight = screen.getByLabelText('Aggiungi peso disponibile');
+    await user.type(addWeight, '35');
+    await user.click(within(addWeight.closest('form')).getByRole('button', { name: 'Aggiungi peso' }));
+    await user.selectOptions(weight, '35');
     await user.click(reps);
     await user.type(reps, '8');
     await user.tab();
@@ -564,13 +576,9 @@ test('a load entered during a workout is added to the available inventory', asyn
   saveState({ workout: activeWorkout() });
   await renderApp();
   await user.click(screen.getByRole('button', { name: 'Riprendi allenamento' }));
-  const calibrationInput = screen.getAllByRole('spinbutton', { name: /^kg/ })[0];
-  await user.type(calibrationInput, '12');
-  await user.click(within(calibrationInput.closest('form')).getByRole('button', { name: 'Imposta carico' }));
-  const weightInput = screen.getAllByRole('textbox', { name: 'Peso set 1' })[0];
-  await user.clear(weightInput);
-  await user.type(weightInput, '14');
-  await user.tab();
+  const addWeight = screen.getAllByLabelText('Aggiungi peso disponibile')[0];
+  await user.type(addWeight, '14');
+  await user.click(within(addWeight.closest('form')).getByRole('button', { name: 'Aggiungi peso' }));
   await waitFor(async () => {
     const saved = JSON.parse(await stored('easyfit-profile'));
     expect(Object.values(saved.loadInventory).some((loads) => loads.includes(14))).toBe(true);

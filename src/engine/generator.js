@@ -1127,7 +1127,8 @@ export function getExercisePrescription(profile, exercise) {
   const defaultMaxSets = styleEnabled
     ? styleRule.targetRirs.length
     : Number(legacyTypeCap) || (exercise.compound ? 3 : 4);
-  const minReps = clamp(Number(override.minReps) || rule.reps, 1, 50);
+  const requestedCeiling = Number(override.maxReps) || 50;
+  const minReps = clamp(Number(override.minReps) || Math.min(rule.reps, requestedCeiling), 1, 50);
   const maxSets = clamp(Number(override.maxSets) || defaultMaxSets, 1, 6);
   const targetRirs = override.targetRir != null
     ? Array.from({ length: maxSets }, () => clamp(Number(override.targetRir), 0, 4))

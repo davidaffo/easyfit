@@ -23,6 +23,7 @@ import {
   generateWorkout,
   generateWorkoutAlternatives,
   getExerciseAnalytics,
+  getAvailableLoads,
   getEquipmentCoverage,
   getExerciseHistory,
   getExerciseMuscleContributions,
@@ -727,6 +728,17 @@ function RefreshWorkoutSheet({ profile, history, workout, seed, onChoose, onClos
   </div>;
 }
 
+function applyRepLimit(item, maxReps, limits, loads) {
+  return { ...item, repRange: { min: limits.minReps, max: limits.maxReps }, sets: item.sets.map((set) => {
+    if (set.done) return set;
+    const oldReps = Number(set.targetReps) || Number(set.reps) || 1;
+    const reps = Math.min(oldReps, maxReps);
+    const oldWeight = Number(set.targetWeight);
+    const weight = oldWeight > 0 && reps < oldReps && loads.length ? loads.reduce((nearest, load) => Math.abs(load - oldWeight * oldReps / reps) < Math.abs(nearest - oldWeight * oldReps / reps) ? load : nearest) : set.targetWeight;
+    return { ...set, targetReps: reps, reps, targetWeight: weight, weight: weight !== set.targetWeight ? weight : set.weight };
+  }) };
+}
+
 function applyExercisePrescriptionLimits(item, limits) {
   const hasCompletedSets = item.sets.some((set) => set.done);
   const completedCount = item.sets.filter((set) => set.done).length;
@@ -772,6 +784,7 @@ function WorkoutView({ workout, setWorkout, profile, setProfile, history, showTo
   const [replacementExerciseId, setReplacementExerciseId] = useState(null);
   const [excludeReplacementId, setExcludeReplacementId] = useState(null);
   const [prescriptionExerciseId, setPrescriptionExerciseId] = useState(null);
+  const [repLimitExerciseId, setRepLimitExerciseId] = useState(null);
   const [addExerciseOpen, setAddExerciseOpen] = useState(false);
   const [supersetExerciseId, setSupersetExerciseId] = useState(null);
   const [refreshSeed, setRefreshSeed] = useState(null);
@@ -1004,6 +1017,25 @@ function WorkoutView({ workout, setWorkout, profile, setProfile, history, showTo
     setOptionsExerciseId(null);
     setPrescriptionExerciseId(exerciseId);
   };
+  const saveRepLimit = (exerciseId, maxReps) => {
+    const exerciseOverrides = { ...(profile.exerciseOverrides || {}) };
+    const override = { ...exerciseOverrides[exerciseId] };
+    if (maxReps == null) delete override.maxReps;
+    else {
+      override.maxReps = maxReps;
+      if (Number(override.minReps) > maxReps) override.minReps = maxReps;
+    }
+    if (Object.keys(override).length) exerciseOverrides[exerciseId] = override;
+    else delete exerciseOverrides[exerciseId];
+    const nextProfile = { ...profile, exerciseOverrides };
+    setProfile(nextProfile);
+    if (maxReps != null) setWorkout((current) => rebuildWorkoutMetadata({
+      ...current,
+      exercises: current.exercises.map((item) => item.exerciseId !== exerciseId ? item : applyRepLimit(item, maxReps, getExercisePrescription(nextProfile, getWorkoutExercise(item)), getAvailableLoads(getWorkoutExercise(item), nextProfile))),
+    }));
+    setRepLimitExerciseId(null);
+    showToast(maxReps == null ? 'Limite ripetizioni rimosso per le prossime sedute' : 'Limite ripetizioni salvato');
+  };
   const saveExercisePrescription = (exerciseId, override) => {
     const exerciseOverrides = { ...(profile.exerciseOverrides || {}) };
     if (override) exerciseOverrides[exerciseId] = override;
@@ -1093,7 +1125,7 @@ function WorkoutView({ workout, setWorkout, profile, setProfile, history, showTo
     <div className="workout-progress"><i style={{ width: `${totalSets ? (doneSets / totalSets) * 100 : 0}%` }}/></div>
     <section className="workout-title"><span className="eyebrow">{workout.engine?.returningFromBreak ? 'RIENTRO GRADUALE · VOLUME RIDOTTO' : workout.engine?.maintenanceMode ? 'TARGET COPERTI · MANTENIMENTO' : 'CREATO SUL TUO RECUPERO'}</span><h1>{workout.targetMuscles.slice(0, 2).map((item) => muscles[item]).join(' + ')}</h1><p>{doneSets} di {totalSets} serie completate</p></section>
     <div className="exercise-list">
-      {workout.exercises.map((item, exerciseIndex) => <ExerciseCard key={item.exerciseId} item={item} history={history} supersetPartners={workout.exercises.filter((entry) => item.supersetId && entry.supersetId === item.supersetId && entry.exerciseId !== item.exerciseId)} exerciseIndex={exerciseIndex} language={profile.exerciseLanguage} updateSet={updateSet} recordAvailableLoad={recordAvailableLoad} setInitialLoad={setInitialLoad} setInitialReps={setInitialReps} changeSetCount={changeSetCount} toggleSet={toggleSet} onRir={(setIndex) => setPendingSet({ exerciseIndex, setIndex, item, wasDone: item.sets[setIndex].done })} onGuide={() => setGuideExerciseId(item.exerciseId)} onHistory={() => setHistoryExerciseId(item.exerciseId)} onOptions={() => setOptionsExerciseId(item.exerciseId)}/>)}
+      {workout.exercises.map((item, exerciseIndex) => <ExerciseCard key={item.exerciseId} item={item} profile={profile} history={history} supersetPartners={workout.exercises.filter((entry) => item.supersetId && entry.supersetId === item.supersetId && entry.exerciseId !== item.exerciseId)} exerciseIndex={exerciseIndex} language={profile.exerciseLanguage} updateSet={updateSet} recordAvailableLoad={recordAvailableLoad} setInitialLoad={setInitialLoad} setInitialReps={setInitialReps} changeSetCount={changeSetCount} toggleSet={toggleSet} onRir={(setIndex) => setPendingSet({ exerciseIndex, setIndex, item, wasDone: item.sets[setIndex].done })} onGuide={() => setGuideExerciseId(item.exerciseId)} onHistory={() => setHistoryExerciseId(item.exerciseId)} onOptions={() => setOptionsExerciseId(item.exerciseId)}/>)}
     </div>
     <div className="workout-edit-actions"><button onClick={() => setAddExerciseOpen(true)}><Icon name="plus" size={17}/> Aggiungi esercizio</button><span>Per sostituire o rimuovere usa <Icon name="more" size={16}/> sulla scheda.</span></div>
     <div className="finish-panel"><div><span>{totalSets ? Math.round(doneSets / totalSets * 100) : 0}%</span><small>completato</small></div><button className="button acid" disabled={finishing || !doneSets || !totalSets} onClick={complete}><Icon name="trophy"/>Termina workout</button></div>
@@ -1102,7 +1134,8 @@ function WorkoutView({ workout, setWorkout, profile, setProfile, history, showTo
     {pendingVolumeDecision && <UnderperformanceSheet item={pendingVolumeDecision} language={profile.exerciseLanguage} onChoose={resolveUnderperformance}/>}
     {guideExerciseId && <ExerciseGuideSheet exerciseId={guideExerciseId} language={profile.exerciseLanguage} onClose={() => setGuideExerciseId(null)}/>}
     {historyExerciseId && <ExerciseHistorySheet exerciseId={historyExerciseId} history={history} language={profile.exerciseLanguage} onClose={() => setHistoryExerciseId(null)}/>}
-    {optionsExerciseId && <ExerciseActionsSheet exerciseId={optionsExerciseId} profile={profile} language={profile.exerciseLanguage} onSuperset={() => { setSupersetExerciseId(optionsExerciseId); setOptionsExerciseId(null); }} onPrescription={() => openPrescriptionEditor(optionsExerciseId)} onReplace={() => openReplacementPicker(optionsExerciseId)} onRemove={() => removeCurrentExercise(optionsExerciseId)} onExclude={() => excludeExercise(optionsExerciseId)} onClose={() => setOptionsExerciseId(null)}/>}
+    {optionsExerciseId && <ExerciseActionsSheet exerciseId={optionsExerciseId} profile={profile} language={profile.exerciseLanguage} onRepLimit={() => { setRepLimitExerciseId(optionsExerciseId); setOptionsExerciseId(null); }} onSuperset={() => { setSupersetExerciseId(optionsExerciseId); setOptionsExerciseId(null); }} onPrescription={() => openPrescriptionEditor(optionsExerciseId)} onReplace={() => openReplacementPicker(optionsExerciseId)} onRemove={() => removeCurrentExercise(optionsExerciseId)} onExclude={() => excludeExercise(optionsExerciseId)} onClose={() => setOptionsExerciseId(null)}/>}
+    {repLimitExerciseId && <RepLimitSheet item={workout.exercises.find((item) => item.exerciseId === repLimitExerciseId)} profile={profile} language={profile.exerciseLanguage} onSave={(value) => saveRepLimit(repLimitExerciseId, value)} onClose={() => setRepLimitExerciseId(null)}/>}
     {supersetExerciseId && <SupersetSheet workout={workout} exerciseId={supersetExerciseId} language={profile.exerciseLanguage} onChoose={(partnerId) => {
       setWorkout((current) => setSuperset(current, supersetExerciseId, partnerId));
       setSupersetExerciseId(null);
@@ -1169,12 +1202,14 @@ function SetNumberInput({ value, min, max, step, inputMode, label, onCommit }) {
   />;
 }
 
-function ExerciseCard({ item, history, supersetPartners = [], exerciseIndex, language, updateSet, recordAvailableLoad, setInitialLoad, setInitialReps, changeSetCount, toggleSet, onRir, onGuide, onHistory, onOptions }) {
+function ExerciseCard({ item, profile, history, supersetPartners = [], exerciseIndex, language, updateSet, recordAvailableLoad, setInitialLoad, setInitialReps, changeSetCount, toggleSet, onRir, onGuide, onHistory, onOptions }) {
   const rest = supersetPartners.length ? supersetRest([item, ...supersetPartners]) : item.rest;
   const exercise = getWorkoutExercise(item);
   const currentCatalogExercise = exercises.some((candidate) => candidate.id === item.exerciseId);
   const details = useExerciseDetails(currentCatalogExercise ? exercise.guideId || exercise.wgerId : null, 'en');
   const [initialLoad, setInitialLoadValue] = useState('');
+  const [newLoad, setNewLoad] = useState('');
+  const availableLoads = getAvailableLoads(exercise, profile);
   const [initialReps, setInitialRepsValue] = useState('');
   const usesWeight = ['external', 'per-dumbbell'].includes(exercise.loadType);
   const targetRepSequence = item.sets.map((set) => Number(set.targetReps || set.reps));
@@ -1204,7 +1239,7 @@ function ExerciseCard({ item, history, supersetPartners = [], exerciseIndex, lan
     {needsInitialLoad ? <form className="initial-load" onSubmit={submitInitialLoad}>
       <div><span>PRIMA VOLTA</span><strong>Che carico vuoi usare?</strong><small>Scegli un peso con cui pensi di chiudere le serie a RIR {item.targetRir}.</small></div>
       {loadReference && <p className="load-reference">Riferimento: <strong>{getExerciseName(loadReference.exercise, language)} · {loadReference.weight} kg{exercise.loadType === 'per-dumbbell' ? ' per manubrio' : ''}</strong>. Il carico può cambiare tra esercizi: scegli quello adatto qui.</p>}
-      <label><input autoFocus inputMode="decimal" type="number" min="0.5" max="1000" step="0.5" placeholder="0" value={initialLoad} onChange={(event) => setInitialLoadValue(event.target.value)}/><span>kg {exercise.loadType === 'per-dumbbell' ? 'per manubrio' : exercise.loadUnit === 'single-dumbbell' ? 'del manubrio' : exercise.loadUnit === 'added-weight' ? 'di zavorra' : exercise.loadUnit === 'per-stack' ? 'per pacco pesi' : ''}</span></label>
+      <label><select aria-label="Carico iniziale" value={initialLoad} onChange={(event) => setInitialLoadValue(event.target.value)}><option value="">Scegli</option>{availableLoads.map((load) => <option key={load} value={load}>{load}</option>)}</select><span>kg {exercise.loadType === 'per-dumbbell' ? 'per manubrio' : exercise.loadUnit === 'single-dumbbell' ? 'del manubrio' : exercise.loadUnit === 'added-weight' ? 'di zavorra' : exercise.loadUnit === 'per-stack' ? 'per pacco pesi' : ''}</span></label>
       <button className="button dark" disabled={Number(initialLoad) <= 0}>Imposta carico</button>
     </form> : item.needsInitialReps ? <form className="initial-load bodyweight-calibration" onSubmit={submitInitialReps}>
       <div><span>CALIBRAZIONE INIZIALE</span><strong>Quante ripetizioni massime?</strong><small>Inserisci quante ripetizioni pulite riusciresti a fare arrivando a cedimento. Easyfit sottrae il RIR target e rispetta il limite dell’esercizio.</small></div>
@@ -1214,24 +1249,14 @@ function ExerciseCard({ item, history, supersetPartners = [], exerciseIndex, lan
       <div className="set-head"><span>SET</span><span>KG</span><span>REPS</span><span>RIR</span><span>FATTO</span></div>
       <div className="sets">{item.sets.map((set, setIndex) => <div className={`set-row ${set.done ? 'done' : ''}`} key={setIndex}>
         <strong>{setIndex + 1}</strong>
-        {!usesWeight ? <span className="bodyweight-value">{exercise.loadType === 'bodyweight' ? 'Corpo' : '—'}</span> : <SetNumberInput
-          value={set.weight}
-          min={0}
-          max={1000}
-          step={0.5}
-          inputMode="decimal"
-          label={`Peso set ${setIndex + 1}`}
-          onCommit={(weight) => {
-            updateSet(exerciseIndex, setIndex, { weight }, ['weight']);
-            recordAvailableLoad(exerciseIndex, weight);
-          }}
-        />}
+        {!usesWeight ? <span className="bodyweight-value">{exercise.loadType === 'bodyweight' ? 'Corpo' : '—'}</span> : <select aria-label={`Peso set ${setIndex + 1}`} value={set.weight ?? ''} onChange={(event) => updateSet(exerciseIndex, setIndex, { weight: Number(event.target.value) }, ['weight'])}><option value="" disabled>Scegli</option>{set.weight != null && !availableLoads.includes(Number(set.weight)) && <option value={set.weight} disabled>{set.weight} kg (non disponibile)</option>}{availableLoads.map((load) => <option key={load} value={load}>{load} kg</option>)}</select>}
         <SetNumberInput value={set.reps} min={0} max={100} step={1} inputMode="numeric" label={`Ripetizioni set ${setIndex + 1}`} onCommit={(reps) => updateSet(exerciseIndex, setIndex, { reps }, ['reps'])}/>
         <button className={`rir-value ${set.rir != null ? 'recorded' : ''}`} aria-label={`RIR set ${setIndex + 1}: ${set.rir == null ? `target ${set.targetRir}` : set.rir}`} onClick={() => onRir(setIndex)}>{set.rir == null ? `T${set.targetRir}` : set.rir === 4 ? '4+' : set.rir}</button>
         <button className="set-check" onClick={() => toggleSet(exerciseIndex, setIndex, item)}><Icon name="check" size={18}/></button>
       </div>)}</div>
       <div className="manual-set-controls"><button onClick={() => changeSetCount(exerciseIndex, -1)} disabled={item.sets.length <= 1 || item.sets.at(-1).done}>− Serie</button><span>{item.sets.length} serie</span><button onClick={() => changeSetCount(exerciseIndex, 1)} disabled={item.sets.length >= 6}>+ Serie</button></div>
     </>}
+    {usesWeight && <form className="custom-load workout-load-add" onSubmit={(event) => { event.preventDefault(); if (Number(newLoad) > 0) { recordAvailableLoad(exerciseIndex, Number(newLoad)); setNewLoad(''); } }}><input aria-label="Aggiungi peso disponibile" type="number" min="0.5" max="1000" step="0.5" placeholder="Nuovo peso in kg" value={newLoad} onChange={(event) => setNewLoad(event.target.value)}/><button type="submit" disabled={!(Number(newLoad) > 0)}>Aggiungi peso</button></form>}
     <footer><span><Icon name="clock" size={16}/> {rest >= 60 ? formatClock(rest) : `${rest}s`} {supersetPartners.length ? 'recupero a fine giro' : 'recupero'}{item.estimatedOneRepMax ? ` · e1RM ${Math.round(item.estimatedOneRepMax)} kg` : ''}</span>{currentCatalogExercise && <div className="exercise-actions"><button onClick={onGuide}><Icon name="guide" size={15}/> Guida</button><button onClick={onHistory}><Icon name="history" size={15}/> Storico</button><button onClick={onOptions} aria-label="Opzioni"><Icon name="more" size={15}/></button></div>}</footer>
   </article>;
 }
@@ -1297,7 +1322,27 @@ function UnderperformanceSheet({ item, language, onChoose }) {
   </div>;
 }
 
-function ExerciseActionsSheet({ exerciseId, profile, language, onPrescription, onSuperset, onReplace, onRemove, onExclude, onClose }) {
+function RepLimitSheet({ item, profile, language, onSave, onClose }) {
+  const exercise = getWorkoutExercise(item);
+  const saved = profile.exerciseOverrides?.[item.exerciseId]?.maxReps;
+  const [value, setValue] = useState(saved || Math.max(...item.sets.map((set) => Number(set.targetReps) || 1)));
+  const maxReps = Number(value);
+  const valid = Number.isInteger(maxReps) && maxReps >= 1 && maxReps <= 50;
+  const loads = getAvailableLoads(exercise, profile);
+  const proposal = valid ? applyRepLimit(item, maxReps, getExercisePrescription({ ...profile, exerciseOverrides: { ...profile.exerciseOverrides, [item.exerciseId]: { ...profile.exerciseOverrides?.[item.exerciseId], maxReps, minReps: Math.min(Number(profile.exerciseOverrides?.[item.exerciseId]?.minReps) || maxReps, maxReps) } } }, exercise), loads) : null;
+  return <div className="sheet-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+    <section className="prescription-sheet" role="dialog" aria-modal="true" aria-label={`Limite ripetizioni ${getExerciseName(exercise, language)}`}>
+      <button className="sheet-close" onClick={onClose} aria-label="Chiudi"><Icon name="close" size={19}/></button>
+      <span className="eyebrow">LIMITE RIPETIZIONI</span><h2>{getExerciseName(exercise, language)}</h2>
+      <p>Il limite sarà usato anche nelle prossime schede.</p>
+      <div className="limit-row"><div><strong>Massimo per serie</strong><small>Da 1 a 50 ripetizioni</small></div><div className="rep-limit-inputs"><input aria-label="Massimo ripetizioni" type="number" min="1" max="50" step="1" value={value} onChange={(event) => setValue(event.target.value)}/></div></div>
+      {proposal && <div className="rep-limit-proposal"><strong>Proposta per questa seduta</strong>{proposal.sets.map((set, index) => !set.done && <p key={index}>Serie {index + 1}: {set.targetReps} reps · {set.targetWeight != null && Number(set.targetWeight) > 0 ? `${set.targetWeight} kg` : exercise.loadType === 'bodyweight' ? 'corpo libero' : 'carico da scegliere'}</p>)}<small>Il carico viene arrotondato al peso disponibile più vicino al volume originale (kg × reps). Il volume effettivo può cambiare e un carico maggiore può risultare più impegnativo. {loads.length === 0 ? 'Nessun peso disponibile: il carico resta invariato. Aggiungi i pesi nella scheda o nelle impostazioni.' : 'Per il corpo libero o senza carico iniziale non è possibile calcolarlo.'}</small></div>}
+      <div className="prescription-actions"><button className="button dark" disabled={!valid} onClick={() => onSave(maxReps)}>Applica e salva</button>{saved && <button onClick={() => onSave(null)}>Rimuovi limite</button>}</div>
+    </section>
+  </div>;
+}
+
+function ExerciseActionsSheet({ exerciseId, profile, language, onPrescription, onRepLimit, onSuperset, onReplace, onRemove, onExclude, onClose }) {
   const exercise = exercises.find((candidate) => candidate.id === exerciseId);
   const limits = getExercisePrescription(profile, exercise);
   return <div className="sheet-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
@@ -1307,6 +1352,7 @@ function ExerciseActionsSheet({ exerciseId, profile, language, onPrescription, o
       <h2>{getExerciseName(exercise, language)}</h2>
       <p>La sostituzione mantiene lo stesso movimento quando possibile.</p>
       <div className="exercise-option-list">
+        <button onClick={onRepLimit}><span><Icon name="settings"/></span><div><strong>Limita ripetizioni</strong><small>{profile.exerciseOverrides?.[exerciseId]?.maxReps ? `Limite salvato: ${profile.exerciseOverrides[exerciseId].maxReps} reps` : 'Imposta un massimo e ricalcola il carico'}</small></div><Icon name="chevron" size={18}/></button>
         <button onClick={onPrescription}><span><Icon name="settings"/></span><div><strong>Personalizzazione avanzata</strong><small>Max {limits.maxSets} serie · {limits.minReps}–{limits.maxReps} reps · RIR {limits.targetRirs.join(' → ')}</small></div><Icon name="chevron" size={18}/></button>
         <button onClick={onSuperset}><span><Icon name="plus"/></span><div><strong>Superserie</strong><small>Scegli gli esercizi da alternare in questo workout</small></div><Icon name="chevron" size={18}/></button>
         <button onClick={onReplace}><span><Icon name="swap"/></span><div><strong>Sostituisci con uno simile</strong><small>Stesso pattern muscolare e attrezzatura disponibile</small></div><Icon name="chevron" size={18}/></button>
@@ -1860,6 +1906,7 @@ function Profile({ profile, setProfile, history, workout, onRestoreBackup, insta
     <SettingsGroup title="Attrezzatura"><div className="tag-list">{Object.entries(equipmentLabels).map(([id, label]) => <button key={id} className={profile.equipment.includes(id) ? 'selected' : ''} onClick={() => toggleEquipment(id)}>{label}{profile.equipment.includes(id) && <Icon name="check" size={14}/>}</button>)}</div><WeightInventoryEditor profile={profile} setProfile={setProfile}/>{missingMovementFamilies.length > 0 && <p className="inventory-required">Configurazione incompleta: non puoi eseguire {missingMovementFamilies.map((family) => ({ push: 'spinte', pull: 'tirate', knee: 'movimenti per quadricipiti', hip: 'movimenti per catena posteriore' })[family]).join(', ')}. Il generatore userà soltanto le famiglie realmente disponibili.</p>}</SettingsGroup>
     <ExerciseFilterSettings profile={profile} update={update}/>
     <ExcludedExercises profile={profile} update={update}/>
+    <SettingsGroup title="Limiti ripetizioni"><p className="setting-help">Limiti salvati per le prossime schede.</p><div className="rep-limit-settings">{Object.entries(profile.exerciseOverrides || {}).filter(([, override]) => override?.maxReps != null).map(([id, override]) => <div key={id}><span><strong>{getExerciseName(exercises.find((exercise) => exercise.id === id), profile.exerciseLanguage) || id}</strong><small>Massimo {override.maxReps} reps</small></span><button onClick={() => { const next = { ...profile.exerciseOverrides }; const remaining = { ...override }; delete remaining.maxReps; if (Object.keys(remaining).length) next[id] = remaining; else delete next[id]; update({ exerciseOverrides: next }); }}>Rimuovi</button></div>)}{!Object.values(profile.exerciseOverrides || {}).some((override) => override?.maxReps != null) && <p className="setting-help">Nessun limite salvato.</p>}</div></SettingsGroup>
     <SettingsGroup title="Backup e cloud"><div className="backup-options"><button onClick={exportBackup}><span><Icon name="download" size={18}/></span><div><strong>Esporta backup</strong><small>Scarica profilo, storico, workout e preferenze</small></div></button><label><input type="file" accept="application/json,.json" onChange={importBackup}/><span><Icon name="upload" size={18}/></span><div><strong>Importa backup</strong><small>Controlla il file prima di sostituire i dati</small></div></label><button onClick={() => setBackupOpen(true)}><span><Icon name="cloud" size={18}/></span><div><strong>Nextcloud</strong><small>{profile.cloud?.webDavUrl ? 'Nextcloud configurato' : 'Carica o ripristina direttamente dal cloud'}</small></div></button></div><p className="setting-help">Il backup è un JSON versionato. Non contiene immagini del catalogo né credenziali cloud.</p></SettingsGroup>
     <section className="settings-group danger-zone"><h2>Dati dell’app</h2><p>Cancella tutti i dati salvati su questo dispositivo e riapre la configurazione iniziale.</p><button onClick={() => setResetOpen(true)}><Icon name="trash" size={18}/><span><strong>Cancella tutti i dati</strong><small>Profilo, storico, carichi e preferenze</small></span><Icon name="chevron" size={17}/></button></section>
     <div className="catalog-credit">Catalogo: <a href="https://wger.de" target="_blank" rel="noreferrer">wger</a> · {exerciseCatalogMeta.eligible} esercizi compatibili · licenze indicate nei dati sorgente.</div>
@@ -1881,4 +1928,4 @@ function BottomNav({ view, setView }) {
 const rootElement = document.getElementById('root');
 if (rootElement) createRoot(rootElement).render(<App/>);
 
-export { App, WeightInventoryEditor, WorkoutView, applyExercisePrescriptionLimits };
+export { App, WeightInventoryEditor, WorkoutView, applyExercisePrescriptionLimits, applyRepLimit };
