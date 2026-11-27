@@ -400,6 +400,10 @@ input[type="range"] { width: 100%; height: 4px; margin: 22px 0 10px; accent-colo
 .similar-empty span { font-size: 8px; }
 .guide-sheet > h2 { max-width: calc(100% - 48px); font: 700 27px/1.08 Inter; letter-spacing: -1.1px; margin: 11px 0 5px; }
 .guide-sheet > p { color: var(--muted); font-size: 9px; margin: 0; }
+.guide-muscles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 18px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.guide-muscles div { display: flex; flex-direction: column; gap: 5px; }
+.guide-muscles span { color: var(--muted); font-size: 9px; }
+.guide-muscles strong { font-size: 11px; line-height: 1.4; }
 .guide-image, .guide-image-placeholder { width: 100%; min-height: 220px; margin-top: 18px; border: 1px solid var(--line); border-radius: 8px; background: #f2f1eb; overflow: hidden; }
 .guide-image img { width: 100%; height: 260px; object-fit: contain; display: block; mix-blend-mode: multiply; }
 .guide-image-placeholder { color: #92968c; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }

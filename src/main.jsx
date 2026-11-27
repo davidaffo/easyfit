@@ -1263,7 +1263,11 @@ function ExerciseGuideSheet({ exerciseId, language, onClose }) {
       <button className="sheet-close" onClick={onClose}><Icon name="close" size={19}/></button>
       <span className="eyebrow">GUIDA ESERCIZIO</span>
       <h2>{getExerciseName(exercise, language)}</h2>
-      <p>{muscles[exercise.primary]} · {equipment}</p>
+      <p>{equipment}</p>
+      <div className="guide-muscles" aria-label="Muscoli coinvolti">
+        <div><span>Muscoli primari</span><strong>{muscles[exercise.primary] || exercise.primary}</strong></div>
+        <div><span>Muscoli secondari</span><strong>{exercise.secondary?.length ? exercise.secondary.map((muscle) => muscles[muscle] || muscle).join(', ') : 'Nessuno indicato'}</strong></div>
+      </div>
       {details?.image && !imageFailed ? <div className="guide-image"><img src={details.image} alt={`Esecuzione di ${getExerciseName(exercise, language)}`} onError={() => setImageFailed(true)}/></div> : <div className="guide-image-placeholder"><Icon name="guide" size={31}/><span>Immagine non disponibile</span></div>}
       <section className="guide-copy"><span className="section-kicker">ESECUZIONE · {details?.descriptionSource === 'easyfit-curated' ? 'GUIDA CURATA EASYFIT' : 'FONTE INGLESE WGER'}</span>{details ? (details.description ? <p>{details.description}</p> : <p className="guide-missing">La spiegazione non è disponibile.</p>) : <p className="guide-missing">Caricamento della guida…</p>}</section>
       <footer className="guide-source"><span>Esercizio: <a href="https://wger.de" target="_blank" rel="noreferrer">wger</a>{details?.descriptionSource === 'easyfit-curated' ? ' · istruzioni revisionate da Easyfit' : ''}</span>{exercise.license && <span>Testo: {exercise.license.name}{exercise.license.author ? ` · ${exercise.license.author}` : ''}</span>}{details?.image && details.imageAttribution && <span>Immagine: {details.imageAttribution.sourceUrl ? <a href={details.imageAttribution.sourceUrl} target="_blank" rel="noreferrer">{details.imageAttribution.author || 'fonte'}</a> : details.imageAttribution.author}{details.imageAttribution.licenseName ? ' · ' : ''}{details.imageAttribution.licenseUrl ? <a href={details.imageAttribution.licenseUrl} target="_blank" rel="noreferrer">{details.imageAttribution.licenseName}</a> : details.imageAttribution.licenseName}</span>}</footer>
