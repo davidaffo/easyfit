@@ -941,9 +941,6 @@ function WorkoutView({ workout, setWorkout, profile, setProfile, history, showTo
       }),
     }));
   };
-  const recordAvailableLoad = (exerciseIndex, weight) => {
-    rememberExerciseLoad(exerciseIndex, weight);
-  };
   const setInitialReps = (exerciseIndex, maximumReps) => {
     setWorkout((current) => ({
       ...current,
@@ -958,7 +955,16 @@ function WorkoutView({ workout, setWorkout, profile, setProfile, history, showTo
       clearRest();
       showToast(`Superserie: passa a ${getExerciseName(getWorkoutExercise(next), profile.exerciseLanguage)}`);
       document.getElementById(`exercise-${next.exerciseId}`)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
-    } else beginRest(recoveryRest(workout, item));
+    } else {
+      beginRest(recoveryRest(workout, item));
+      if (item.supersetId) {
+        const nextRound = workout.exercises.find((entry) => entry.supersetId === item.supersetId
+          && entry.sets.filter((set) => !set.done).length > (entry.exerciseId === item.exerciseId ? 1 : 0));
+        if (nextRound && nextRound.exerciseId !== item.exerciseId) {
+          document.getElementById(`exercise-${nextRound.exerciseId}`)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+        }
+      }
+    }
   };
   const toggleSet = (exerciseIndex, setIndex, item) => {
     const set = item.sets[setIndex];
@@ -1125,7 +1131,14 @@ function WorkoutView({ workout, setWorkout, profile, setProfile, history, showTo
     <div className="workout-progress"><i style={{ width: `${totalSets ? (doneSets / totalSets) * 100 : 0}%` }}/></div>
     <section className="workout-title"><span className="eyebrow">{workout.engine?.returningFromBreak ? 'RIENTRO GRADUALE · VOLUME RIDOTTO' : workout.engine?.maintenanceMode ? 'TARGET COPERTI · MANTENIMENTO' : 'CREATO SUL TUO RECUPERO'}</span><h1>{workout.targetMuscles.slice(0, 2).map((item) => muscles[item]).join(' + ')}</h1><p>{doneSets} di {totalSets} serie completate</p></section>
     <div className="exercise-list">
-      {workout.exercises.map((item, exerciseIndex) => <ExerciseCard key={item.exerciseId} item={item} profile={profile} history={history} supersetPartners={workout.exercises.filter((entry) => item.supersetId && entry.supersetId === item.supersetId && entry.exerciseId !== item.exerciseId)} exerciseIndex={exerciseIndex} language={profile.exerciseLanguage} updateSet={updateSet} recordAvailableLoad={recordAvailableLoad} setInitialLoad={setInitialLoad} setInitialReps={setInitialReps} changeSetCount={changeSetCount} toggleSet={toggleSet} onRir={(setIndex) => setPendingSet({ exerciseIndex, setIndex, item, wasDone: item.sets[setIndex].done })} onGuide={() => setGuideExerciseId(item.exerciseId)} onHistory={() => setHistoryExerciseId(item.exerciseId)} onOptions={() => setOptionsExerciseId(item.exerciseId)}/>)}
+      {workout.exercises.flatMap((item, index, entries) => {
+        if (item.supersetId && entries.slice(0, index).some((entry) => entry.supersetId === item.supersetId)) return [];
+        return item.supersetId ? entries.filter((entry) => entry.supersetId === item.supersetId) : [item];
+      }).map((item) => {
+        const exerciseIndex = workout.exercises.indexOf(item);
+        const groups = [...new Set(workout.exercises.map((entry) => entry.supersetId).filter(Boolean))];
+        return <ExerciseCard key={item.exerciseId} item={item} profile={profile} history={history} supersetNumber={item.supersetId ? groups.indexOf(item.supersetId) + 1 : null} supersetPartners={workout.exercises.filter((entry) => item.supersetId && entry.supersetId === item.supersetId && entry.exerciseId !== item.exerciseId)} exerciseIndex={exerciseIndex} language={profile.exerciseLanguage} updateSet={updateSet} setInitialLoad={setInitialLoad} setInitialReps={setInitialReps} changeSetCount={changeSetCount} toggleSet={toggleSet} onRir={(setIndex) => setPendingSet({ exerciseIndex, setIndex, item, wasDone: item.sets[setIndex].done })} onGuide={() => setGuideExerciseId(item.exerciseId)} onHistory={() => setHistoryExerciseId(item.exerciseId)} onOptions={() => setOptionsExerciseId(item.exerciseId)}/>;
+      })}
     </div>
     <div className="workout-edit-actions"><button onClick={() => setAddExerciseOpen(true)}><Icon name="plus" size={17}/> Aggiungi esercizio</button><span>Per sostituire o rimuovere usa <Icon name="more" size={16}/> sulla scheda.</span></div>
     <div className="finish-panel"><div><span>{totalSets ? Math.round(doneSets / totalSets * 100) : 0}%</span><small>completato</small></div><button className="button acid" disabled={finishing || !doneSets || !totalSets} onClick={complete}><Icon name="trophy"/>Termina workout</button></div>
@@ -1202,13 +1215,12 @@ function SetNumberInput({ value, min, max, step, inputMode, label, onCommit }) {
   />;
 }
 
-function ExerciseCard({ item, profile, history, supersetPartners = [], exerciseIndex, language, updateSet, recordAvailableLoad, setInitialLoad, setInitialReps, changeSetCount, toggleSet, onRir, onGuide, onHistory, onOptions }) {
+function ExerciseCard({ item, profile, history, supersetPartners = [], supersetNumber, exerciseIndex, language, updateSet, setInitialLoad, setInitialReps, changeSetCount, toggleSet, onRir, onGuide, onHistory, onOptions }) {
   const rest = supersetPartners.length ? supersetRest([item, ...supersetPartners]) : item.rest;
   const exercise = getWorkoutExercise(item);
   const currentCatalogExercise = exercises.some((candidate) => candidate.id === item.exerciseId);
   const details = useExerciseDetails(currentCatalogExercise ? exercise.guideId || exercise.wgerId : null, 'en');
   const [initialLoad, setInitialLoadValue] = useState('');
-  const [newLoad, setNewLoad] = useState('');
   const availableLoads = getAvailableLoads(exercise, profile);
   const [initialReps, setInitialRepsValue] = useState('');
   const usesWeight = ['external', 'per-dumbbell'].includes(exercise.loadType);
@@ -1231,7 +1243,7 @@ function ExerciseCard({ item, profile, history, supersetPartners = [], exerciseI
 
   return <article className="exercise-card" id={`exercise-${item.exerciseId}`}>
     <header><span className="exercise-index">{String(exerciseIndex + 1).padStart(2, '0')}</span><div><div className="exercise-name-row"><h2>{getExerciseName(exercise, language)}</h2>{item.progressionStep === 'max-increase' && <span className="progression-badge">MASSIMALE +{Math.max(.1, Number(item.performanceEvidence?.maximumChange || 0) * 100).toFixed(1)}%</span>}{item.progressionStep === 'max-decrease' && <span className="progression-badge">RICALIBRATO</span>}{item.progressionStep === 'reps' && <span className="progression-badge">+ REPS</span>}{item.progressionStep === 'load' && <span className="progression-badge load">+ CARICO</span>}</div><p>{muscles[exercise.primary] || 'Esercizio salvato'} · {targetRepSummary}{item.calibrationBelowRange ? ' · range adattato alla capacità' : item.repRange ? ` · range ${item.repRange.min}–${item.repRange.max}` : ''} · RIR {item.targetRir}</p></div>{currentCatalogExercise && <button className="icon-button" onClick={onOptions} aria-label={`Opzioni per ${getExerciseName(exercise, language)}`}><Icon name="more" size={20}/></button>}</header>
-    {supersetPartners.length > 0 && <p className="superset-note"><strong>Superserie</strong> con {supersetPartners.map((entry) => getExerciseName(getWorkoutExercise(entry), language)).join(' + ')}. Una serie per esercizio, senza pausa tra gli esercizi; poi {formatClock(rest)} di recupero a fine giro (recupero più lungo tra: {[item, ...supersetPartners].map((entry) => `${entry.rest}s`).join(', ')}). Se un esercizio termina prima, continua con le serie rimaste e lo stesso recupero.</p>}
+    {supersetPartners.length > 0 && <span className="superset-badge" aria-label={`Superserie ${supersetNumber}`}><Icon name="swap" size={14}/> Superserie {supersetNumber}</span>}
     {exercise.loadUnit === 'added-weight' && <p className="load-reference">I kg indicano solo la zavorra aggiunta al peso corporeo.</p>}
     {exercise.loadUnit === 'per-stack' && <p className="load-reference">I kg indicano il carico selezionato su ciascun pacco pesi; usa lo stesso carico sui due lati.</p>}
     {item.rotation && <p className="exercise-rotation">Blocco {item.rotation.block} · esecuzione {Math.min(item.rotation.completedExposures + 1, item.rotation.targetExposures)} di {item.rotation.targetExposures}</p>}
@@ -1256,7 +1268,6 @@ function ExerciseCard({ item, profile, history, supersetPartners = [], exerciseI
       </div>)}</div>
       <div className="manual-set-controls"><button onClick={() => changeSetCount(exerciseIndex, -1)} disabled={item.sets.length <= 1 || item.sets.at(-1).done}>− Serie</button><span>{item.sets.length} serie</span><button onClick={() => changeSetCount(exerciseIndex, 1)} disabled={item.sets.length >= 6}>+ Serie</button></div>
     </>}
-    {usesWeight && <form className="custom-load workout-load-add" onSubmit={(event) => { event.preventDefault(); if (Number(newLoad) > 0) { recordAvailableLoad(exerciseIndex, Number(newLoad)); setNewLoad(''); } }}><input aria-label="Aggiungi peso disponibile" type="number" min="0.5" max="1000" step="0.5" placeholder="Nuovo peso in kg" value={newLoad} onChange={(event) => setNewLoad(event.target.value)}/><button type="submit" disabled={!(Number(newLoad) > 0)}>Aggiungi peso</button></form>}
     <footer><span><Icon name="clock" size={16}/> {rest >= 60 ? formatClock(rest) : `${rest}s`} {supersetPartners.length ? 'recupero a fine giro' : 'recupero'}{item.estimatedOneRepMax ? ` · e1RM ${Math.round(item.estimatedOneRepMax)} kg` : ''}</span>{currentCatalogExercise && <div className="exercise-actions"><button onClick={onGuide}><Icon name="guide" size={15}/> Guida</button><button onClick={onHistory}><Icon name="history" size={15}/> Storico</button><button onClick={onOptions} aria-label="Opzioni"><Icon name="more" size={15}/></button></div>}</footer>
   </article>;
 }
@@ -1369,7 +1380,7 @@ function SupersetSheet({ workout, exerciseId, language, onChoose, onClose }) {
     <section className="similar-sheet" role="dialog" aria-modal="true" aria-label="Configura superserie">
       <button className="sheet-close" onClick={onClose} aria-label="Chiudi"><Icon name="close"/></button>
       <span className="eyebrow">SUPERSERIE MANUALE</span><h2>Quali esercizi vuoi alternare?</h2>
-      <p>{getExerciseName(getWorkoutExercise(item), language)} · una serie per esercizio senza pause, poi recupero alla fine di ogni giro. La durata è il recupero più lungo tra gli esercizi della superserie, e resta uguale anche se un esercizio termina prima.</p>
+      <p>{getExerciseName(getWorkoutExercise(item), language)}</p>
       <div className="similar-list">{workout.exercises.filter((entry) => entry.exerciseId !== exerciseId).map((entry) => <button key={entry.exerciseId} onClick={() => onChoose(entry.exerciseId)}><div><strong>{getExerciseName(getWorkoutExercise(entry), language)}</strong><small>{item.supersetId && item.supersetId === entry.supersetId ? 'Già nella superserie' : 'Aggiungi alla superserie'}</small></div><Icon name="plus"/></button>)}</div>
       {item.supersetId && <button className="button light wide" onClick={() => onChoose(null)}>Rimuovi dalla superserie</button>}
     </section>
@@ -1811,8 +1822,8 @@ function BackupSheet({ profile, history, workout, onRestore, onSaveCloud, showTo
         password,
         serialized: serializeBackup({ ...currentState, profile: backupProfile }),
       });
-      setMessage('Backup caricato su Nextcloud. Il file precedente è stato sostituito.');
       showToast('Backup caricato su Nextcloud');
+      onClose();
     } catch (error) {
       setMessage(error.message || 'Caricamento non riuscito.');
     } finally {

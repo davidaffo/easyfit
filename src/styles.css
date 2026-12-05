@@ -234,7 +234,6 @@ input[type="range"] { width: 100%; height: 4px; margin: 22px 0 10px; accent-colo
 .set-row > strong { font: 700 11px Inter; color: #777a71; }
 .set-row input, .set-row select { width: 100%; min-width: 0; height: 33px; border: 0; border-radius: 4px; background: #efede7; text-align: center; font-weight: 700; color: var(--ink); }
 .initial-load label select { max-width: 120px; border: 0; background: transparent; font: 800 20px Inter; color: var(--ink); }
-.workout-load-add { margin-top: 10px; }
 .set-row.done input { color: #72766c; background: #f4f3ee; }
 .bodyweight-value { font-size: 10px; font-weight: 700; }
 .rir-value { width: 32px; height: 30px; justify-self: center; border: 1px solid #d4d3cc; border-radius: 5px; background: #f2f0e9; color: #91948b; font-size: 10px; font-weight: 800; cursor: pointer; }
@@ -759,7 +758,8 @@ input[type="range"] { width: 100%; height: 4px; margin: 22px 0 10px; accent-colo
   *, *:before, *:after { scroll-behavior: auto !important; transition: none !important; }
 }
 
-.superset-note, .load-reference { padding: 12px; margin: 10px 14px; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; font-size: 12px; line-height: 1.5; }
+.load-reference { padding: 12px; margin: 10px 14px; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; font-size: 12px; line-height: 1.5; }
+.superset-badge { display: inline-flex; align-items: center; gap: 5px; margin: 10px 14px 0; padding: 4px 8px; border-radius: 6px; background: var(--paper); color: var(--ink); font-size: 11px; font-weight: 700; }
 .history-list article[role="button"] { cursor: pointer; }
 .history-list article[role="button"]:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .workout-log-exercise { margin-top: 22px; }

@@ -283,14 +283,12 @@ describe('critical workout lifecycle', () => {
       ...exercise.sets[0], done: false, weight: 30, targetWeight: 30,
       reps: 13, targetReps: 13, targetRir: 2, rir,
     }] }];
-    saveState({ workout });
+    const loadInventory = Object.fromEntries(Object.entries(profile.loadInventory).map(([key, loads]) => [key, [...loads, 35]]));
+    saveState({ workout, savedProfile: { ...profile, loadInventory } });
     const { container } = await renderApp();
     await user.click(screen.getByRole('button', { name: 'Riprendi allenamento' }));
     const weight = screen.getByRole('combobox', { name: 'Peso set 1' });
     const reps = screen.getByRole('textbox', { name: 'Ripetizioni set 1' });
-    const addWeight = screen.getByLabelText('Aggiungi peso disponibile');
-    await user.type(addWeight, '35');
-    await user.click(within(addWeight.closest('form')).getByRole('button', { name: 'Aggiungi peso' }));
     await user.selectOptions(weight, '35');
     await user.click(reps);
     await user.type(reps, '8');
@@ -482,7 +480,8 @@ describe('critical workout lifecycle', () => {
       expect(fetcher).not.toHaveBeenCalled();
       await user.type(within(dialog).getByLabelText('APP PASSWORD'), 'secret');
       await user.click(within(dialog).getByRole('button', { name: 'Carica / sovrascrivi' }));
-      await screen.findByText('Backup caricato su Nextcloud. Il file precedente è stato sostituito.');
+      await screen.findByText('Backup caricato su Nextcloud');
+      expect(screen.queryByRole('dialog', { name: 'Backup Nextcloud' })).toBeNull();
       const uploaded = JSON.parse(fetcher.mock.calls.find(([, options]) => options.method === 'PUT')[1].body);
       expect(uploaded.payload.history).toHaveLength(1);
       expect(uploaded.payload.history[0].id).toBe(workout.id);
@@ -569,20 +568,6 @@ test('exercise history lists every completed set by session with the newest sess
   expect(sessions[1].textContent).toContain('60 kg');
   expect(dialog.querySelectorAll('.exercise-set-history-row')).toHaveLength(4);
   expect(sessions[0].textContent).toContain('target');
-});
-
-test('a load entered during a workout is added to the available inventory', async () => {
-  const user = userEvent.setup();
-  saveState({ workout: activeWorkout() });
-  await renderApp();
-  await user.click(screen.getByRole('button', { name: 'Riprendi allenamento' }));
-  const addWeight = screen.getAllByLabelText('Aggiungi peso disponibile')[0];
-  await user.type(addWeight, '14');
-  await user.click(within(addWeight.closest('form')).getByRole('button', { name: 'Aggiungi peso' }));
-  await waitFor(async () => {
-    const saved = JSON.parse(await stored('easyfit-profile'));
-    expect(Object.values(saved.loadInventory).some((loads) => loads.includes(14))).toBe(true);
-  });
 });
 
 test('bodyweight-only onboarding warns about reduced coverage but does not trap the user', async () => {
@@ -743,12 +728,14 @@ test('manual supersets persist and skip rest between partners', async () => {
   await user.click(within(sheet).getAllByRole('button').find((button) => button.textContent.includes('Aggiungi alla superserie')));
   const saved = JSON.parse(await stored('easyfit-workout'));
   expect(saved.exercises[0].supersetId).toBe(saved.exercises[1].supersetId);
-  expect(screen.getAllByText(/poi 2:00 di recupero a fine giro/)).toHaveLength(2);
+  expect(screen.getAllByLabelText('Superserie 1')).toHaveLength(2);
   const firstCard = screen.getAllByRole('article')[0];
+  firstCard.scrollIntoView = vi.fn();
   await user.click(within(firstCard).getAllByRole('button').find((button) => button.classList.contains('set-check')));
   expect(document.querySelector('.rest-timer')).toBeNull();
   expect(JSON.parse(await stored('easyfit-workout')).exercises[0].sets[0].done).toBe(true);
   const secondCard = screen.getAllByRole('article')[1];
   await user.click(within(secondCard).getAllByRole('button').find((button) => button.classList.contains('set-check')));
   expect(document.querySelector('.rest-timer strong').textContent).toBe('2:00');
+  expect(firstCard.scrollIntoView).toHaveBeenCalled();
 });
