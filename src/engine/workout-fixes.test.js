@@ -77,6 +77,37 @@ describe('bodyweight rep progression', () => {
     expect(next.exercises[0].exerciseId).toBe(dips.id);
     expect(next.exercises[0].sets.map((set) => set.targetReps)).toEqual([expected, expected]);
   });
+  it.each([
+    { actual: [9, 11], rir: 0, expected: 10 },
+    { actual: [9, 11], rir: null, expected: 10 },
+    { actual: [9, 11], rir: 0, rirOverride: 2, expected: 10 },
+    { actual: [9, 10], rir: 0, expected: 10 },
+    { actual: [9, 11], rir: 0, maxReps: 9, expected: 9 },
+    { actual: [8, 12], rir: 0, expected: 9 },
+    { actual: [9, 9], rir: 0, expected: 9 },
+  ])('prescribes $expected chin-up reps after $actual at RIR $rir (target $rirOverride, cap $maxReps)', ({
+    actual, rir, rirOverride, maxReps, expected,
+  }) => {
+    const chinUp = exercises.find((entry) => entry.name === 'Chin Up');
+    const chinUpProfile = {
+      ...profile,
+      equipment: ['bodyweight', 'pullup'],
+      preferences: { ...profile.preferences, [dips.id]: 'exclude', [chinUp.id]: 'normal' },
+      exerciseOverrides: { [chinUp.id]: { targetRir: rirOverride, maxReps } },
+    };
+    const previous = {
+      id: 'previous-chin-up', completedAt: now - 3 * 864e5,
+      exercises: [{ exerciseId: chinUp.id, sets: actual.map((reps, index) => ({
+        done: true, weight: 0, targetWeight: 0, targetReps: 9, reps,
+        targetRir: rirOverride ?? 1 - index, rir: index === 1 ? rir : null,
+      })) }],
+    };
+    const next = generateWorkout(chinUpProfile, [finalizeWorkoutPerformance(previous)], { now, targets: ['back'], duration: 30 });
+    expect(next.exercises[0]).toMatchObject({
+      exerciseId: chinUp.id,
+      sets: [{ targetReps: expected }, { targetReps: expected }],
+    });
+  });
   it('keeps explicit rep caps and external-load rep ranges', () => {
     expect(getExercisePrescription({ ...profile, exerciseOverrides: { [dips.id]: { maxReps: 12 } } }, dips).maxReps).toBe(12);
     const loaded = exercises.find((entry) => entry.loadType === 'external' && entry.primary === 'chest' && entry.compound);

@@ -1514,7 +1514,8 @@ const weakNextWorkout = generateWorkout({ ...profile, equipment: ['bodyweight'],
 assert.deepEqual(weakNextWorkout.exercises[0].sets.map((set) => set.reps), Array(weakBodyweightCalibration.sets.length).fill(Math.min(...weakBodyweightCalibration.sets.map((set) => set.reps)) + 1), 'A low bodyweight calibration must progress from each completed set without jumping to the nominal minimum');
 assert(Number.isInteger(weakNextWorkout.exercises[0].sets[0].reps), 'Bodyweight progression must always prescribe an integer repetition target');
 const bodyWorkout = generateWorkout({ ...profile, equipment: ['bodyweight'], preferences: bodyPreferences }, bodyweightHistory, { targets: ['quads'], duration: 25 });
-assert.equal(bodyWorkout.exercises[0].sets[0].reps, 8, 'Bodyweight extra reps below prescribed RIR must not advance the target');
+assert.equal(bodyWorkout.exercises[0].sets[0].reps, 8, 'Adding a bodyweight set must keep the previous rep target');
+assert.equal(bodyWorkout.exercises[0].progressionReason, 'sets-added');
 
 const goblet = exercises.find((exercise) => exercise.name === 'Dumbbell Goblet Squat');
 const gobletStats = getExerciseHistory([{

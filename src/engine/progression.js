@@ -91,22 +91,26 @@ export function calculateProgression({ sets = [], recentSessions = [], decision,
       effortChanged ? 'effort-changed' : loadChanged ? 'performed-load-changed' : recentLevelProtected ? 'recent-level-preserved' : 'recalibration');
   }
 
-  // Extra reps on one set cannot compensate for a missed set or lower RIR.
-  // The UI requests RIR only on exercise completion. Earlier unreported RIR
-  // uses the prescribed value; require at least one actual effort report.
-  const allMet = sets.every((set) => set.done && positive(set.reps)
+  const allRepsMet = sets.every((set) => set.done && positive(set.reps)
     && Number(set.reps) >= Number(set.targetReps)
-    && rirOf(set) >= Number(set.targetRir ?? 2)
-    && (!usesWeight || same(set.weight, weight)))
+    && (!usesWeight || same(set.weight, weight)));
+  // The UI requests RIR on exercise completion. Earlier unreported RIR
+  // uses the prescribed value; require at least one actual effort report.
+  const effortMet = sets.every((set) => rirOf(set) >= Number(set.targetRir ?? 2))
     && sets.some((set) => set.rir != null && set.rir !== '' && Number.isFinite(Number(set.rir)));
-  if (!allMet) return hold(weight, 'target-not-completed');
+  const bodyweightSurplus = !usesWeight && allRepsMet
+    && sets.some((set) => Number(set.reps) > Number(set.targetReps));
+  if (!allRepsMet || (!effortMet && !bodyweightSurplus)) return hold(weight, 'target-not-completed');
   if (count > sets.length) return hold(weight, 'sets-added');
 
-  // Completing a bodyweight prescription at failure proves the performed
-  // reps, but provides no reserve for an additional rep next time.
-  if (!usesWeight && rirOf(completed.at(-1)) <= 0) {
-    return result(weight, bounded(Math.min(...sets.map((set) => Number(set.reps))), 1, limits.maxReps),
-      'hold', 'no-reps-in-reserve');
+  // A bodyweight rep surplus supports a higher target even without a
+  // reported reserve. Round up to a common target using the completed reps.
+  if (!usesWeight && (!effortMet || rirOf(completed.at(-1)) <= 0)) {
+    if (!bodyweightSurplus) return hold(weight, 'no-reps-in-reserve');
+    const average = sets.reduce((sum, set) => sum + Number(set.reps), 0) / sets.length;
+    const reps = bounded(Math.ceil(average), 1, limits.maxReps);
+    return reps > baseline ? result(weight, reps, 'reps', 'bodyweight-rep-surplus')
+      : result(weight, reps, 'top', 'range-completed');
   }
 
   const atTop = sets.every((set) => Number(set.reps) >= limits.maxReps);
