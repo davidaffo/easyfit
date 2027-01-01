@@ -31,6 +31,7 @@ import {
   getExerciseAnalytics,
   getExerciseContinuity,
   getExerciseHistory,
+  getExerciseRotationBlocks,
   getExerciseMuscleContributions,
   getExerciseVariantKey,
   getMovementFamily,
@@ -371,12 +372,13 @@ assert.equal(isCompatibleWorkout(removedCatalogExercise, profile), true, 'An act
 assert.equal(getWorkoutExercise(removedCatalogExercise.exercises[0]).legacy, true, 'A removed exercise must have a safe legacy display fallback');
 
 const backupState = {
-  profile: { ...profile, cloud: { webDavUrl: 'https://cloud.example.test/remote.php/dav/files/user/Easyfit', webDavUsername: 'user', webDavPassword: 'app-password', autoSync: true } },
+  profile: { ...profile, rotationWeeks: 12, cloud: { webDavUrl: 'https://cloud.example.test/remote.php/dav/files/user/Easyfit', webDavUsername: 'user', webDavPassword: 'app-password', autoSync: true } },
   history: hardHistory,
   workout: null,
 };
 const serializedBackup = serializeBackup(backupState);
 const parsedBackup = parseBackup(serializedBackup);
+assert.equal(parsedBackup.profile.rotationWeeks, 12, 'Backup round-trip must preserve rotation duration');
 assert.equal(parsedBackup.profile.cloud.webDavUrl, backupState.profile.cloud.webDavUrl, 'Backup round-trip must preserve the WebDAV URL');
 assert.equal(parsedBackup.profile.cloud.webDavUsername, 'user', 'Backup round-trip must preserve the WebDAV username');
 assert.equal(parsedBackup.profile.cloud.webDavPassword, undefined, 'Backup serialization must strip cloud password fields');
@@ -404,6 +406,7 @@ assert.throws(() => parseBackup(JSON.stringify({ format: 'easyfit-backup', schem
 assert.throws(() => parseBackup(JSON.stringify({ format: 'easyfit-backup', schemaVersion: 1, payload: { profile: {}, history: [{ completedAt: 1, exercises: [{ exerciseId: 'bad', sets: [{ done: true, reps: 10000 }] }] }], workout: null } })), /workout non validi/, 'Out-of-range set values must be rejected before entering the engine');
 assert.throws(() => parseBackup(JSON.stringify({ format: 'easyfit-backup', schemaVersion: 1, payload: { profile: {}, history: [], workout: { exercises: [] } } })), /workout in corso non è valido/, 'An empty active workout must never be restorable');
 assert.throws(() => parseBackup(JSON.stringify({ format: 'easyfit-backup', schemaVersion: 1, payload: { profile: { duration: -999 }, history: [], workout: null } })), /25 e 75/, 'An imported profile must reject settings that could poison generation');
+assert.throws(() => parseBackup(serializeBackup({ ...backupState, profile: { ...profile, rotationWeeks: 0 } })), /durata dei blocchi/, 'An imported profile must reject invalid rotation durations');
 assert.throws(() => parseBackup(JSON.stringify({ format: 'easyfit-backup', schemaVersion: 1, payload: { profile: { equipment: ['teleporter'] }, history: [], workout: null } })), /attrezzatura/, 'Unknown equipment identifiers must not enter generation through an imported backup');
 assert.throws(() => parseBackup(JSON.stringify({ format: 'easyfit-backup', schemaVersion: 1, payload: { profile: { exerciseLanguage: 'de' }, history: [], workout: null } })), /lingua/, 'Unsupported exercise languages must be rejected during import');
 assert.throws(() => parseBackup(JSON.stringify({ format: 'easyfit-backup', schemaVersion: 1, payload: { profile: [], history: [], workout: null } })), /profilo valido/, 'An array must never pass profile object validation');
@@ -1354,9 +1357,12 @@ const completedContinuityHistory = [43, 29, 15, 1].map((daysAgo, index) => ({
   completedAt: continuityNow - daysAgo * 864e5,
   exercises: [{ exerciseId: continuityExerciseId, sets: [{ targetReps: 8, reps: 8 + index, weight: 20, rir: 2, done: true }] }],
 }));
-assert.equal(getExerciseContinuity(completedContinuityHistory, continuityNow)[continuityPattern].exercises[continuityExerciseId].exposures, 4, 'Four uses must remain measurable even at a sparse five-to-seven-day training cadence');
-const rotatedContinuityWorkout = generateWorkout(focusProfile, completedContinuityHistory, { targets: ['chest'], duration: 30, now: continuityNow, variation: 991 });
-assert(!rotatedContinuityWorkout.exercises.some((item) => item.exerciseId === continuityExerciseId), 'After four measured exposures the engine must rotate the exercise instead of pinning it forever');
+assert.equal(getExerciseContinuity(completedContinuityHistory, continuityNow)[continuityPattern].exercises[continuityExerciseId].exposures, 4, 'Four uses must remain measurable even at a two-week training cadence');
+const continuityExercise = exercises.find((exercise) => exercise.id === continuityExerciseId);
+const continuityBlockKey = `${continuityExercise.primary}:${continuityPattern}:${continuityExercise.sessionRole}`;
+const currentBlock = getExerciseRotationBlocks(completedContinuityHistory, focusProfile, continuityNow)[continuityBlockKey];
+assert(currentBlock.exerciseIds.includes(continuityExerciseId), 'Four completed exposures must leave an unexpired rotation block in place');
+assert.equal(getExerciseRotationBlocks(completedContinuityHistory, focusProfile, currentBlock.endsAt)[continuityBlockKey].number, 2, 'The exercise block must rotate after eight weeks');
 assert.deepEqual(getExerciseContinuity(continuityHistory, continuityNow + 40 * 864e5), {}, 'Exercise continuity must expire after a long interruption');
 
 const adaptationNow = Date.now();

@@ -518,6 +518,24 @@ test('training style replaces global RIR and set-cap controls and persists as on
   await waitFor(async () => expect(JSON.parse(await stored('easyfit-profile')).trainingStyle).toBe('intense'));
 });
 
+test('defaults existing profiles to eight weeks and persists a new rotation duration', async () => {
+  const user = userEvent.setup();
+  saveState({ workout: generateWorkout(profile, []) });
+  const app = await renderApp();
+  await user.click(screen.getByRole('button', { name: 'Impostazioni' }));
+  const duration = screen.getByRole('combobox', { name: 'Durata del blocco' });
+  expect(duration.value).toBe('8');
+  await user.selectOptions(duration, '12');
+  await waitFor(async () => {
+    expect(JSON.parse(await stored('easyfit-profile')).rotationWeeks).toBe(12);
+    expect(JSON.parse(await stored('easyfit-workout')).exercises[0].rotation.weeks).toBe(12);
+  });
+  app.unmount();
+  await renderApp();
+  await user.click(screen.getByRole('button', { name: 'Impostazioni' }));
+  expect(screen.getByRole('combobox', { name: 'Durata del blocco' }).value).toBe('12');
+});
+
 test('disabled core and calves never appear in today priorities or stimulus details', async () => {
   const user = userEvent.setup();
   saveState({ savedProfile: {

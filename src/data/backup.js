@@ -1,4 +1,5 @@
 import { equipmentLabels } from './exercises.js';
+import { parseRotationWeeks } from './rotationSettings.js';
 
 export const BACKUP_FORMAT = 'easyfit-backup';
 export const BACKUP_SCHEMA_VERSION = 1;
@@ -115,6 +116,9 @@ function validateBackupProfile(profile) {
   if (profile.duration != null && (!Number.isFinite(Number(profile.duration)) || Number(profile.duration) < 25 || Number(profile.duration) > 75 || Number(profile.duration) % 5 !== 0)) {
     throw new BackupError('La durata nel profilo deve essere compresa tra 25 e 75 minuti.');
   }
+  if (profile.rotationWeeks != null && parseRotationWeeks(profile.rotationWeeks) == null) {
+    throw new BackupError('La durata dei blocchi di esercizi nel profilo non è valida.');
+  }
   if (profile.targetRir != null && (!Number.isInteger(Number(profile.targetRir)) || Number(profile.targetRir) < 0 || Number(profile.targetRir) > 4)) {
     throw new BackupError('Il RIR target nel profilo non è valido.');
   }
@@ -146,6 +150,7 @@ function normalizeBackupProfile(profile) {
   return {
     ...profile,
     ...(profile.duration != null ? { duration: Number(profile.duration) } : {}),
+    ...(profile.rotationWeeks != null ? { rotationWeeks: parseRotationWeeks(profile.rotationWeeks) } : {}),
     ...(profile.targetRir != null ? { targetRir: Number(profile.targetRir) } : {}),
     ...(profile.equipment ? { equipment: [...new Set(profile.equipment)] } : {}),
     ...(profile.setCaps ? { setCaps: Object.fromEntries(Object.entries(profile.setCaps).map(([key, value]) => [key, Number(value)])) } : {}),

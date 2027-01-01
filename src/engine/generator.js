@@ -1,4 +1,5 @@
 import { exercises, historicalExercises, muscles } from '../data/exercises.js';
+import { getRotationWeeks } from '../data/rotationSettings.js';
 import { calculateProgression } from './progression.js';
 
 const allMuscles = Object.keys(muscles);
@@ -9,7 +10,6 @@ const STIMULUS_HALF_LIFE_DAYS = 7;
 const CONTINUITY_HISTORY_DAYS = 90;
 const CONTINUITY_BREAK_DAYS = 28;
 const RECENT_VARIATION_DAYS = 7;
-const EXERCISE_ROTATION_EXPOSURES = 4;
 export const SESSION_TIME_TOLERANCE_MINUTES = 7;
 export const ENGINE_VERSION = 59;
 
@@ -1233,8 +1233,8 @@ function prescription(exercise, profile, history, context = {}) {
     exerciseId: exercise.id,
     rotation: {
       block: rotationBlock?.number ?? 1,
-      completedExposures: rotationBlock?.exposures[exercise.id] ?? 0,
-      targetExposures: EXERCISE_ROTATION_EXPOSURES,
+      weeks: getRotationWeeks(profile),
+      endsAt: rotationBlock?.endsAt ?? null,
     },
     exerciseSnapshot: {
       id: exercise.id,
@@ -1453,9 +1453,10 @@ export function getExerciseContinuity(history = [], now = Date.now()) {
 
 const rotationKey = (exercise) => `${exercise.primary}:${exercise.pattern}:${exercise.sessionRole}`;
 
-// Reconstruct blocks from completed work, so previews and skipped workouts do
-// not advance rotation. Each movement keeps up to two compatible exercises.
+// The first completed work in a block starts its calendar window. Replaying
+// the history preserves that start even for blocks longer than continuity memory.
 export function getExerciseRotationBlocks(history = [], profile, now = Date.now()) {
+  const duration = getRotationWeeks(profile) * 7 * DAY;
   const pools = new Map();
   exercises.filter((exercise) => isAutomaticExerciseAllowed(exercise, profile, history, now)).forEach((exercise) => {
     const key = rotationKey(exercise);
@@ -1468,17 +1469,14 @@ export function getExerciseRotationBlocks(history = [], profile, now = Date.now(
       || canonicalScore(b, profile) - canonicalScore(a, profile) || a.id.localeCompare(b.id));
     return [...(first ? [first] : []), ...ranked.map((exercise) => exercise.id).filter((id) => id !== first)].slice(0, 2);
   };
-  const complete = (block) => block.exerciseIds.every((id) => block.exposures[id] >= EXERCISE_ROTATION_EXPOSURES);
   const advance = (block, pool) => {
     const exerciseIds = membersFor(pool, block.exerciseIds, null, block.lastUsed);
-    return { ...block, number: block.number + 1, previousExerciseIds: block.exerciseIds,
+    return { ...block, number: block.number + 1, previousExerciseIds: block.exerciseIds, endsAt: null,
       exerciseIds, exposures: Object.fromEntries(exerciseIds.map((id) => [id, 0])) };
   };
-  [...history].filter((workout) => validCompletedWorkout(workout, now)
-    && now - workout.completedAt <= CONTINUITY_HISTORY_DAYS * DAY)
+  history.filter((workout) => validCompletedWorkout(workout, now))
     .sort((a, b) => a.completedAt - b.completedAt).forEach((workout) => {
       const counted = new Set();
-      const visitedKeys = new Set();
       (workout.exercises || []).forEach((item) => {
         if (counted.has(item.exerciseId) || !item.sets?.some((set) => set.done && setStimulusQuality(set) >= .7)) return;
         counted.add(item.exerciseId);
@@ -1488,12 +1486,12 @@ export function getExerciseRotationBlocks(history = [], profile, now = Date.now(
         const pool = pools.get(key) || [];
         if (!pool.some((candidate) => candidate.id === exercise.id)) return;
         let block = blocks[key];
-        if (!block || workout.completedAt - block.lastPerformedAt > CONTINUITY_BREAK_DAYS * DAY) {
+        if (!block) {
           const exerciseIds = membersFor(pool, [], exercise.id);
           block = { number: 1, exerciseIds, previousExerciseIds: [],
-            exposures: Object.fromEntries(exerciseIds.map((id) => [id, 0])), lastUsed: {} };
-        } else if (!visitedKeys.has(key) && complete(block)) block = advance(block, pool);
-        visitedKeys.add(key);
+            exposures: Object.fromEntries(exerciseIds.map((id) => [id, 0])), lastUsed: {}, endsAt: null };
+        } else if (workout.completedAt >= block.endsAt) block = advance(block, pool);
+        block.endsAt ??= Number(workout.completedAt) + duration;
         // An explicit manual substitution joins the block. It replaces an
         // unused/least-used member instead of discarding the other member's work.
         if (!block.exerciseIds.includes(exercise.id)) {
@@ -1504,13 +1502,11 @@ export function getExerciseRotationBlocks(history = [], profile, now = Date.now(
         }
         block.exposures[exercise.id] += 1;
         block.lastUsed[exercise.id] = workout.completedAt;
-        block.lastPerformedAt = workout.completedAt;
         blocks[key] = block;
       });
     });
   Object.entries(blocks).forEach(([key, block]) => {
-    if (now - block.lastPerformedAt > CONTINUITY_BREAK_DAYS * DAY) delete blocks[key];
-    else if (complete(block)) blocks[key] = advance(block, pools.get(key));
+    if (now >= block.endsAt) blocks[key] = advance(block, pools.get(key));
   });
   return blocks;
 }
@@ -1592,7 +1588,7 @@ export function getExerciseAnalytics(history = [], exerciseIds = [], options = {
   };
 }
 
-function scoreExercise(exercise, targets, profile, weeklyLoad, muscleStatus, continuity, chosen, random) {
+function scoreExercise(exercise, targets, profile, weeklyLoad, muscleStatus, rotationBlocks, chosen, random) {
   if (!targets.includes(exercise.primary)) return -1000;
   if (!isExerciseAllowed(exercise, profile)) return -1000;
   if (chosen.some((item) => item.pattern === exercise.pattern)) return -500;
@@ -1624,11 +1620,7 @@ function scoreExercise(exercise, targets, profile, weeklyLoad, muscleStatus, con
     && Number(getExerciseMuscleContributions(item)[exercise.primary] || 0) >= .35)) {
     score -= 16;
   }
-  const patternContinuity = continuity[exercise.pattern];
-  const exerciseContinuity = patternContinuity?.exercises?.[exercise.id];
-  if (exerciseContinuity) {
-    score += exerciseContinuity.exposures < EXERCISE_ROTATION_EXPOSURES ? 20 : 0;
-  }
+  if (rotationBlocks[rotationKey(exercise)]?.exposures[exercise.id] > 0) score += 20;
   score += profile.preferences?.[exercise.id] === 'more' ? 12 : 0;
   score += profile.preferences?.[exercise.id] === 'less' ? -15 : 0;
   score += random() * 4;
@@ -1779,6 +1771,7 @@ export function getWorkoutSettingsFingerprint(profile = {}) {
     trainingStyle: validTrainingStyle(profile.trainingStyle),
     equipment: [...(profile.equipment || [])].sort(),
     duration: Number(profile.duration) || 45,
+    rotationWeeks: getRotationWeeks(profile),
     targetRir: profile.targetRir,
     setCaps: sortedRecord(profile.setCaps),
     exerciseOverrides: sortedRecord(profile.exerciseOverrides),
@@ -1795,6 +1788,7 @@ export function isPreparedWorkoutStale(workout, profile, history = [], now = Dat
   if (workout.engine?.settingsFingerprint !== getWorkoutSettingsFingerprint(profile)) return true;
   const createdAt = Number(workout.createdAt) || 0;
   if (!createdAt || Number(now) - createdAt > DAY) return true;
+  if (workout.exercises?.some((item) => item.rotation?.endsAt > 0 && now >= item.rotation.endsAt)) return true;
   return history.some((entry) => validCompletedWorkout(entry, now)
     && Number(entry.completedAt) > createdAt);
 }
@@ -1921,13 +1915,10 @@ export function generateWorkout(profile, history = [], options = {}) {
     const eligible = compatible.filter((exercise) => {
       const key = rotationKey(exercise);
       const block = rotationBlocks[key];
-      if (!block) return true;
-      if (block.exerciseIds.includes(exercise.id) && block.exposures[exercise.id] < EXERCISE_ROTATION_EXPOSURES) return true;
-      // Equipment, exclusions and time constraints may make every unfinished
-      // block member unavailable. Keep a usable replacement in that case.
+      if (!block || block.exerciseIds.includes(exercise.id)) return true;
+      // Keep a usable replacement when no block member fits this workout.
       return !compatible.some((alternative) => rotationKey(alternative) === key
-        && block.exerciseIds.includes(alternative.id)
-        && block.exposures[alternative.id] < EXERCISE_ROTATION_EXPOSURES);
+        && block.exerciseIds.includes(alternative.id));
     });
     const varied = eligible.filter((exercise) => {
       const patternState = continuity[exercise.pattern];
@@ -1951,7 +1942,7 @@ export function generateWorkout(profile, history = [], options = {}) {
     }) : varied;
     const pool = complementary.length ? complementary : varied.length ? varied : eligible;
     const projectedStatus = projectedMuscleStatus(muscleStatus, doseLoad, plannedExposureMuscles, profile.goal);
-    const ranked = pool.map((exercise) => ({ exercise, score: scoreExercise(exercise, scoringTargets, profile, doseLoad, projectedStatus, continuity, chosen, random) }))
+    const ranked = pool.map((exercise) => ({ exercise, score: scoreExercise(exercise, scoringTargets, profile, doseLoad, projectedStatus, rotationBlocks, chosen, random) }))
     .filter((item) => item.score > -100)
     .sort((a, b) => b.score - a.score);
     const freshPool = lastSession && now - lastSession.completedAt <= 2 * DAY

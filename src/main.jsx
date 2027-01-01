@@ -53,6 +53,7 @@ import {
 } from './engine/generator.js';
 import { setSuperset, nextSupersetExercise, supersetRest, recoveryRest } from './engine/supersets.js';
 import { openAppStorage, requestPersistentStorage } from './data/storage.js';
+import { DEFAULT_ROTATION_WEEKS, getRotationWeeks, ROTATION_WEEK_OPTIONS } from './data/rotationSettings.js';
 import './styles.css';
 
 const defaultProfile = {
@@ -63,6 +64,7 @@ const defaultProfile = {
   exerciseLoadInventory: {},
   trainingAdaptation: {},
   duration: 45,
+  rotationWeeks: DEFAULT_ROTATION_WEEKS,
   trainingStyle: 'balanced',
   targetRir: 2,
   setCaps: { compound: 3, accessory: 4 },
@@ -120,6 +122,7 @@ function normalizeProfile(profile = {}) {
     setCapsVersion: 2,
     exerciseOverrides: isObject(profile.exerciseOverrides) ? profile.exerciseOverrides : {},
     trainingStyle: inferredTrainingStyle,
+    rotationWeeks: getRotationWeeks(profile),
     split: 'adaptive',
     cloud: {
       webDavUrl: profile.cloud?.webDavUrl || '',
@@ -1246,7 +1249,9 @@ function ExerciseCard({ item, profile, history, supersetPartners = [], supersetN
     {supersetPartners.length > 0 && <span className="superset-badge" aria-label={`Superserie ${supersetNumber}`}><Icon name="swap" size={14}/> Superserie {supersetNumber}</span>}
     {exercise.loadUnit === 'added-weight' && <p className="load-reference">I kg indicano solo la zavorra aggiunta al peso corporeo.</p>}
     {exercise.loadUnit === 'per-stack' && <p className="load-reference">I kg indicano il carico selezionato su ciascun pacco pesi; usa lo stesso carico sui due lati.</p>}
-    {item.rotation && <p className="exercise-rotation">Blocco {item.rotation.block} · esecuzione {Math.min(item.rotation.completedExposures + 1, item.rotation.targetExposures)} di {item.rotation.targetExposures}</p>}
+    {item.rotation?.weeks && <p className="exercise-rotation">Blocco {item.rotation.block} · {item.rotation.endsAt
+      ? `rotazione dal ${new Date(item.rotation.endsAt).toLocaleDateString('it-IT', { day: 'numeric', month: 'short' })}`
+      : `${item.rotation.weeks} settimane`}</p>}
     {currentCatalogExercise && <ExercisePreview source={details?.image} name={getExerciseName(exercise, language)} onOpen={onGuide}/>}
     {needsInitialLoad ? <form className="initial-load" onSubmit={submitInitialLoad}>
       <div><span>PRIMA VOLTA</span><strong>Che carico vuoi usare?</strong><small>Scegli un peso con cui pensi di chiudere le serie a RIR {item.targetRir}.</small></div>
@@ -1910,6 +1915,15 @@ function Profile({ profile, setProfile, history, workout, onRestoreBackup, insta
       <span><strong>{style.label}{style.recommended ? ' · Consigliato' : ''}</strong><small>{trainingStyleSummaries[id]}<br/>{style.description}</small></span><span className="radio"><i/></span>
     </button>)}</div><p className="setting-help">Lo stile controlla automaticamente serie, prossimità al cedimento e recuperi. I multiarticolari ad alta fatica restano più prudenti degli esercizi stabili e degli isolamenti.</p></SettingsGroup>
     <SettingsGroup title="Durata"><div className="range-label"><span>Durata indicativa del workout</span><strong>{profile.duration} min</strong></div><input type="range" min="25" max="75" step="5" value={profile.duration} onChange={(event) => setProfile({ ...profile, duration: Number(event.target.value) })} onPointerUp={() => showToast('Durata aggiornata')}/><p className="setting-help">È un obiettivo indicativo: l’engine può superarlo fino a 7 minuti per non tagliare serie o esercizi sensati. La scheda mostra sempre la stima reale.</p></SettingsGroup>
+    <SettingsGroup title="Rotazione degli esercizi">
+      <div className="select-wrap">
+        <select aria-label="Durata del blocco" aria-describedby="rotation-help" value={profile.rotationWeeks} onChange={(event) => update({ rotationWeeks: Number(event.target.value) })}>
+          {ROTATION_WEEK_OPTIONS.map((weeks) => <option key={weeks} value={weeks}>{weeks} settimane{weeks === DEFAULT_ROTATION_WEEKS ? ' (predefinito)' : ''}</option>)}
+        </select>
+        <Icon name="chevron"/>
+      </div>
+      <p className="setting-help" id="rotation-help">Ogni blocco parte dalla prima seduta completata con i suoi esercizi. La durata è in settimane di calendario e si applica alla prossima scheda.</p>
+    </SettingsGroup>
     <SettingsGroup title="Nomi degli esercizi"><div className="settings-options language-options">
       <button className={profile.exerciseLanguage === 'en' ? 'selected' : ''} onClick={() => update({ exerciseLanguage: 'en' })}>English <span><Icon name="check" size={14}/></span></button>
       <button className={profile.exerciseLanguage === 'it' ? 'selected' : ''} onClick={() => update({ exerciseLanguage: 'it' })}>Italiano, con fallback inglese <span><Icon name="check" size={14}/></span></button>

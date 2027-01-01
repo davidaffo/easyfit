@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { exercises } from '../data/exercises.js';
-import { generateWorkout, getExerciseProgress, getExerciseRotationBlocks } from './generator.js';
+import { generateWorkout, getExerciseProgress, getExerciseRotationBlocks, isPreparedWorkoutStale, startWorkout } from './generator.js';
 
 const day = 864e5;
 const now = Date.UTC(2026, 9, 10);
@@ -24,29 +24,33 @@ const repeatedPair = (ids, repetitions = 4) => Array.from({ length: repetitions 
 const generate = (profile, history, variation = 1) => generateWorkout(profile, history, { now, variation, targets: ['chest'], duration: 30 });
 
 describe('exercise rotation blocks', () => {
-  it('keeps A and B through four exposures each without admitting a third exercise early', () => {
+  it('keeps A and B for eight calendar weeks even after four exposures each', () => {
     const profile = profileFor();
-    const history = historyFor(repeatedPair(pair, 3));
+    const history = historyFor(repeatedPair(pair));
     const block = getExerciseRotationBlocks(history, profile, now)[key];
     expect(block.number).toBe(1);
     expect(block.exerciseIds).toEqual(pair);
-    expect(block.exposures).toEqual({ 'wger-73': 3, 'wger-75': 3 });
+    expect(block.endsAt).toBe(history[0].completedAt + 56 * day);
+    expect(block.exposures).toEqual({ 'wger-73': 4, 'wger-75': 4 });
     for (const variation of [1, 5, 42, 81]) {
       expect(generate(profile, history, variation).exercises.every((item) => pair.includes(item.exerciseId))).toBe(true);
       expect(generate(profile, history, variation).exercises.length).toBeGreaterThan(0);
     }
   });
 
-  it('lets the unfinished member reach four before switching the pair', () => {
-    const profile = profileFor();
-    const history = historyFor([...repeatedPair(pair, 3), pair[0]]);
-    expect(getExerciseRotationBlocks(history, profile, now)[key].number).toBe(1);
-    expect(generate(profile, history).exercises[0].exerciseId).toBe(pair[1]);
+  it('uses the configured interval even when one member has never been performed', () => {
+    const history = historyFor([pair[0]]);
+    history[0].completedAt = now - 84 * day;
+    const profile = { ...profileFor(), rotationWeeks: 12 };
+    expect(getExerciseRotationBlocks(history, profile, now - 1)[key].exerciseIds).toEqual(pair);
+    expect(getExerciseRotationBlocks(history, profile, now)[key].exerciseIds).toEqual(nextPair);
+    expect(getExerciseRotationBlocks(history, { ...profile, rotationWeeks: 16 }, now)[key].exerciseIds).toEqual(pair);
   });
 
   it('switches A/B to C/D and starts fresh counters while preserving performance', () => {
     const profile = profileFor();
     const history = historyFor(repeatedPair(pair));
+    history.forEach((session) => { session.completedAt -= 32 * day; });
     const saved = JSON.stringify(history);
     const strength = getExerciseProgress(history, pair[0], now);
     const block = getExerciseRotationBlocks(history, profile, now)[key];
@@ -58,13 +62,15 @@ describe('exercise rotation blocks', () => {
     expect(workout.exercises.length).toBeGreaterThan(0);
     expect(workout.exercises.every((item) => nextPair.includes(item.exerciseId))).toBe(true);
     expect(workout.engine.rotationBlocks[key].number).toBe(2);
-    expect(workout.exercises[0].rotation).toEqual({ block: 2, completedExposures: 0, targetExposures: 4 });
+    expect(workout.exercises[0].rotation).toEqual({ block: 2, weeks: 8, endsAt: null });
     expect(getExerciseProgress(history, pair[0], now)).toEqual(strength);
     expect(JSON.stringify(history)).toBe(saved);
   });
 
   it('can return to the first pair in the third block with new exposure counts', () => {
-    const history = historyFor([...repeatedPair(pair), ...repeatedPair(nextPair)]);
+    const history = historyFor([pair[0], nextPair[0]]);
+    history[0].completedAt = now - 112 * day;
+    history[1].completedAt = now - 56 * day;
     const block = getExerciseRotationBlocks(history, profileFor(), now)[key];
     expect(block.number).toBe(3);
     expect([...block.exerciseIds].sort()).toEqual([...pair].sort());
@@ -74,25 +80,27 @@ describe('exercise rotation blocks', () => {
     expect(getExerciseRotationBlocks(nextHistory, profileFor(), now)[key].exposures[pair[0]]).toBe(1);
   });
 
-  it('finishes a four-session block when both exercises are performed in each session', () => {
-    const history = historyFor(Array(4).fill(pair[0]));
-    history.forEach((workout) => {
-      workout.exercises.push({ ...structuredClone(workout.exercises[0]), exerciseId: pair[1] });
-    });
+  it('starts the next block only when its exercises are performed', () => {
+    const history = historyFor([pair[0]]);
+    history[0].completedAt = now - 120 * day;
     const block = getExerciseRotationBlocks(history, profileFor(), now)[key];
     expect(block.number).toBe(2);
     expect(block.exerciseIds).toEqual(nextPair);
     expect(Object.values(block.exposures)).toEqual([0, 0]);
+    expect(block.endsAt).toBeNull();
     const following = { id: 'next-block', completedAt: now, exercises: nextPair.map((exerciseId) => ({
       ...structuredClone(history[0].exercises[0]), exerciseId,
     })) };
     const continued = getExerciseRotationBlocks([...history, following], profileFor(), now)[key];
     expect(continued.number).toBe(2);
     expect(Object.values(continued.exposures)).toEqual([1, 1]);
+    expect(continued.endsAt).toBe(now + 56 * day);
   });
 
   it('reuses one member when only three alternatives exist', () => {
-    const block = getExerciseRotationBlocks(historyFor(repeatedPair(pair)), profileFor([...pair, nextPair[0]]), now)[key];
+    const history = historyFor(repeatedPair(pair));
+    history.forEach((session) => { session.completedAt -= 32 * day; });
+    const block = getExerciseRotationBlocks(history, profileFor([...pair, nextPair[0]]), now)[key];
     expect(block.exerciseIds).toEqual([nextPair[0], pair[0]]);
     expect(Object.values(block.exposures)).toEqual([0, 0]);
   });
@@ -125,10 +133,21 @@ describe('exercise rotation blocks', () => {
     expect(block.exposures[nextPair[0]]).toBe(1);
   });
 
-  it('counts a completed exercise once per session and resets after a long break', () => {
+  it('counts a completed exercise once per session and keeps an unexpired block during a break', () => {
     const history = historyFor([pair[0]]);
     history[0].exercises.push(structuredClone(history[0].exercises[0]));
     expect(getExerciseRotationBlocks(history, profileFor(), now)[key].exposures[pair[0]]).toBe(1);
-    expect(getExerciseRotationBlocks(history, profileFor(), now + 29 * day)).toEqual({});
+    expect(getExerciseRotationBlocks(history, profileFor(), now + 29 * day)[key].exerciseIds).toEqual(pair);
+  });
+
+  it('refreshes a preview at expiry or after a setting change and preserves a started workout', () => {
+    const profile = profileFor();
+    const history = historyFor([pair[0]]);
+    history[0].completedAt = now - 56 * day;
+    const preview = generateWorkout(profile, history, { now: now - 2, targets: ['chest'] });
+    expect(isPreparedWorkoutStale(preview, profile, history, now - 1)).toBe(false);
+    expect(isPreparedWorkoutStale(preview, profile, history, now)).toBe(true);
+    expect(isPreparedWorkoutStale(preview, { ...profile, rotationWeeks: 12 }, history, now - 1)).toBe(true);
+    expect(isPreparedWorkoutStale(startWorkout(preview, now - 1), { ...profile, rotationWeeks: 12 }, history, now)).toBe(false);
   });
 });
